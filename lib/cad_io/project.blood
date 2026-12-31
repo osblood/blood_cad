@@ -11,6 +11,7 @@ pub enum CadFormat {
     Step
     ThreeMf
     Svg
+    Pdf
     Png
     Unknown
 }
@@ -25,6 +26,7 @@ pub fn detect_format(path: str) -> CadFormat {
     else if low.ends_with(".step") || low.ends_with(".stp") { .Step }
     else if low.ends_with(".3mf") { .ThreeMf }
     else if low.ends_with(".svg") { .Svg }
+    else if low.ends_with(".pdf") { .Pdf }
     else if low.ends_with(".png") { .Png }
     else { .Unknown }
 }

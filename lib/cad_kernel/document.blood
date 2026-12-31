@@ -77,7 +77,7 @@ pub struct RebuildResult {
     pub errors: Vec<str> = []
 }
 
-/// Root parametric CAD document containing 2D sketches, named parameters, and an ordered 3D feature tree.
+/// Root parametric CAD document containing 2D sketches, 2D drafting entities, layers, blocks, layouts, parameters, and 3D feature tree.
 @derive(std.Json)
 pub struct CadDocument {
     pub name: str
@@ -85,11 +85,97 @@ pub struct CadDocument {
     pub sketches: Vec<cad_sketch.Sketch> = []
     pub features: Vec<Feature> = []
     pub params: Vec<ParamVar> = []
+    pub layers: Vec<CadLayer> = []
+    pub active_layer: str = "0"
+    pub draft_entities: Vec<DraftEntity> = []
+    pub blocks: Vec<BlockDef> = []
+    pub layouts: Vec<PaperLayout> = []
     pub next_id: u64 = 1
 }
 
 pub fn CadDocument.new(name: str) -> CadDocument {
-    CadDocument { name: name.clone() }
+    CadDocument { name: name.clone(), layers: default_layers(), layouts: default_layouts() }
+}
+
+/// Ensure default layers and paper layouts are initialized on a document.
+pub fn CadDocument.ensure_defaults(mut doc: CadDocument) {
+    if doc.layers.is_empty() { doc.layers = default_layers() }
+    if doc.layouts.is_empty() { doc.layouts = default_layouts() }
+}
+
+/// Look up a CAD layer by name.
+pub fn CadDocument.layer_index(doc: CadDocument, name: str) -> Option<u64> {
+    for i in 0..doc.layers.len() {
+        if doc.layers[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+/// Add a new CAD layer (or return its index if it already exists).
+pub fn CadDocument.add_layer(mut doc: CadDocument, name: str, color: Rgb) -> u64 {
+    doc.ensure_defaults()
+    let clean = name.trim()
+    if doc.layer_index(clean) is .Some(i) { return i }
+    let idx = doc.layers.len()
+    doc.layers.push(CadLayer { name: clean.clone(), color })
+    idx
+}
+
+/// Add a 2D drafting entity on the given layer and return its unique entity ID.
+pub fn CadDocument.add_draft(mut doc: CadDocument, name: str, layer: str, move kind: DraftKind) -> u64 {
+    doc.ensure_defaults()
+    let id = doc.next_id
+    doc.next_id += 1
+    let lay = if layer.trim() == "" { doc.active_layer.clone() } else { layer.clone() }
+    doc.draft_entities.push(DraftEntity { id, name: name.clone(), layer: lay, kind })
+    id
+}
+
+/// Find index of a 2D drafting entity by ID.
+pub fn CadDocument.draft_index(doc: CadDocument, id: u64) -> Option<u64> {
+    for i in 0..doc.draft_entities.len() {
+        if doc.draft_entities[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+/// Remove a 2D drafting entity by ID.
+pub fn CadDocument.remove_draft(mut doc: CadDocument, id: u64) -> bool {
+    let next: Vec<DraftEntity> = []
+    let removed = false
+    for e in doc.draft_entities {
+        if e.id == id { removed = true } else { next.push(e.clone()) }
+    }
+    doc.draft_entities = move next
+    removed
+}
+
+/// Resolve the effective RGB color of a 2D drafting entity (explicit override or ByLayer).
+pub fn CadDocument.draft_color(doc: CadDocument, ent: DraftEntity) -> Rgb {
+    if ent.color is .Some(c) { return c }
+    if doc.layer_index(ent.layer) is .Some(i) { return doc.layers[i].color }
+    Rgb.new(224, 232, 242)
+}
+
+/// Resolve the effective linetype of a 2D drafting entity (explicit override or ByLayer).
+pub fn CadDocument.draft_linetype(doc: CadDocument, ent: DraftEntity) -> Linetype {
+    if ent.linetype is .Some(lt) { return lt }
+    if doc.layer_index(ent.layer) is .Some(i) { return doc.layers[i].linetype }
+    .Continuous
+}
+
+/// Check whether a layer is visible (on and not frozen).
+pub fn CadDocument.is_layer_visible(doc: CadDocument, layer_name: str) -> bool {
+    if doc.layer_index(layer_name) is .Some(i) {
+        doc.layers[i].on && !doc.layers[i].frozen
+    } else {
+        true
+    }
+}
+
+/// Check whether a layer is locked against editing.
+pub fn CadDocument.is_layer_locked(doc: CadDocument, layer_name: str) -> bool {
+    if doc.layer_index(layer_name) is .Some(i) { doc.layers[i].locked } else { false }
 }
 
 pub fn CadDocument.add_sketch(mut doc: CadDocument, move sk: cad_sketch.Sketch) -> u64 {

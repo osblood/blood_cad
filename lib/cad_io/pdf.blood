@@ -1,0 +1,187 @@
+/// Vector PDF 1.4 engineering sheet plotter (`PLOT` / `EXPORTPDF`) for 2D drafting plans and 3D part drawings.
+namespace cad_io
+
+priv fn pdf_escape(s: str) -> str {
+    s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+}
+
+priv fn pdf_rgb(c: cad_kernel.Rgb) -> str {
+    let r = c.r.to_f64() / 255.0
+    let g = c.g.to_f64() / 255.0
+    let b = c.b.to_f64() / 255.0
+    // Darken bright yellow/cyan slightly so vector lines print crisply on white paper
+    let rr = if r > 0.85 && g > 0.78 && b < 0.35 { 0.68 } else { r * 0.78 }
+    let gg = if r > 0.85 && g > 0.78 && b < 0.35 { 0.50 } else { g * 0.78 }
+    let bb = b * 0.78
+    "${fmt_f64(rr)} ${fmt_f64(gg)} ${fmt_f64(bb)}"
+}
+
+/// Plot a CAD document (2D drafting entities or 3D projected wireframe) onto an A3 Landscape vector PDF 1.4 sheet.
+pub fn write_pdf_drawing(doc: cad_kernel.CadDocument, res: cad_kernel.RebuildResult, cam: cad_render.Camera, sheet_title: str) -> str {
+    // A3 landscape in PDF points (1190.55 x 841.89 pt)
+    let pw: f64 = 1190.0
+    let ph: f64 = 842.0
+    let stream = "q\n"
+    // Outer sheet border & dashed printable area
+    stream.push("0.15 0.18 0.24 RG 1.2 w 28 28 ${fmt_f64(pw - 56.0)} ${fmt_f64(ph - 56.0)} re S\n")
+    stream.push("[4 3] 0 d 0.55 0.60 0.68 RG 0.6 w 38 38 ${fmt_f64(pw - 76.0)} ${fmt_f64(ph - 76.0)} re S\n[] 0 d\n")
+
+    // Map drawing coordinates into viewport region (x: 60..1120, y: 120..780)
+    let vx0: f64 = 70.0
+    let vy0: f64 = 130.0
+    let vw: f64 = pw - 140.0
+    let vh: f64 = ph - 200.0
+    let cx = vx0 + vw * 0.44
+    let cy = vy0 + vh * 0.52
+    let sc: f64 = 4.6
+
+    if !doc.draft_entities.is_empty() {
+        for ent in doc.draft_entities {
+            if !doc.is_layer_visible(ent.layer) { continue }
+            if doc.layer_index(ent.layer) is .Some(li) && !doc.layers[li].plot { continue }
+            let col = pdf_rgb(doc.draft_color(ent))
+            let lt = doc.draft_linetype(ent)
+            if lt == .Dashed || lt == .Hidden { stream.push("[5 3] 0 d\n") }
+            else if lt == .Center { stream.push("[10 3 2 3] 0 d\n") }
+            else { stream.push("[] 0 d\n") }
+            stream.push("$col RG $col rg 0.9 w\n")
+            match ent.kind {
+                .Line { x0, y0, x1, y1 } => {
+                    stream.push("${fmt_f64(cx + x0 * sc)} ${fmt_f64(cy + y0 * sc)} m ${fmt_f64(cx + x1 * sc)} ${fmt_f64(cy + y1 * sc)} l S\n")
+                }
+                .Rect { x, y, w, h } => {
+                    stream.push("${fmt_f64(cx + x * sc)} ${fmt_f64(cy + y * sc)} ${fmt_f64(w * sc)} ${fmt_f64(h * sc)} re S\n")
+                }
+                .Hatch { x, y, w, h, pattern, .. } => {
+                    if pattern == .Solid {
+                        stream.push("0.58 0.62 0.68 rg ${fmt_f64(cx + x * sc)} ${fmt_f64(cy + y * sc)} ${fmt_f64(w * sc)} ${fmt_f64(h * sc)} re f\n")
+                    } else {
+                        stream.push("${fmt_f64(cx + x * sc)} ${fmt_f64(cy + y * sc)} ${fmt_f64(w * sc)} ${fmt_f64(h * sc)} re S\n")
+                    }
+                }
+                .Circle { cx: ox, cy: oy, r } => {
+                    let segs: u64 = 24
+                    for i in 0..segs {
+                        let a0 = std.f64.TAU * i.to_f64() / segs.to_f64()
+                        let a1 = std.f64.TAU * ((i + 1) % segs).to_f64() / segs.to_f64()
+                        let px0 = cx + (ox + r * std.f64.cos(a0)) * sc
+                        let py0 = cy + (oy + r * std.f64.sin(a0)) * sc
+                        let px1 = cx + (ox + r * std.f64.cos(a1)) * sc
+                        let py1 = cy + (oy + r * std.f64.sin(a1)) * sc
+                        stream.push("${fmt_f64(px0)} ${fmt_f64(py0)} m ${fmt_f64(px1)} ${fmt_f64(py1)} l S\n")
+                    }
+                }
+                .Arc { cx: ox, cy: oy, r, start_deg, end_deg } => {
+                    let segs: u64 = 16
+                    for i in 0..segs {
+                        let a0 = cad_math.deg_to_rad(start_deg + (end_deg - start_deg) * i.to_f64() / segs.to_f64())
+                        let a1 = cad_math.deg_to_rad(start_deg + (end_deg - start_deg) * (i + 1).to_f64() / segs.to_f64())
+                        let px0 = cx + (ox + r * std.f64.cos(a0)) * sc
+                        let py0 = cy + (oy + r * std.f64.sin(a0)) * sc
+                        let px1 = cx + (ox + r * std.f64.cos(a1)) * sc
+                        let py1 = cy + (oy + r * std.f64.sin(a1)) * sc
+                        stream.push("${fmt_f64(px0)} ${fmt_f64(py0)} m ${fmt_f64(px1)} ${fmt_f64(py1)} l S\n")
+                    }
+                }
+                .Text { x, y, text, height } => {
+                    let pt = std.f64.clamp(height * sc * 1.4, 8.0, 22.0)
+                    stream.push("BT /F1 ${fmt_f64(pt)} Tf ${fmt_f64(cx + x * sc)} ${fmt_f64(cy + y * sc)} Td (${pdf_escape(text)}) Tj ET\n")
+                }
+                .DimLinear { x0, y0, x1, y1, offset, label } => {
+                    let dx = x1 - x0
+                    let dy = y1 - y0
+                    let len = std.f64.max(std.f64.hypot(dx, dy), 1.0e-4)
+                    let nx = -dy / len
+                    let ny = dx / len
+                    let ax = cx + (x0 + nx * offset) * sc
+                    let ay = cy + (y0 + ny * offset) * sc
+                    let bx = cx + (x1 + nx * offset) * sc
+                    let by = cy + (y1 + ny * offset) * sc
+                    stream.push("${fmt_f64(cx + x0 * sc)} ${fmt_f64(cy + y0 * sc)} m ${fmt_f64(ax)} ${fmt_f64(ay)} l S\n")
+                    stream.push("${fmt_f64(cx + x1 * sc)} ${fmt_f64(cy + y1 * sc)} m ${fmt_f64(bx)} ${fmt_f64(by)} l S\n")
+                    stream.push("${fmt_f64(ax)} ${fmt_f64(ay)} m ${fmt_f64(bx)} ${fmt_f64(by)} l S\n")
+                    stream.push("BT /F1 9 Tf ${fmt_f64((ax + bx) * 0.5 - 12.0)} ${fmt_f64((ay + by) * 0.5 + 3.0)} Td (${pdf_escape(label)}) Tj ET\n")
+                }
+                .Leader { x0, y0, x1, y1, x2, y2, text } => {
+                    stream.push("${fmt_f64(cx + x0 * sc)} ${fmt_f64(cy + y0 * sc)} m ${fmt_f64(cx + x1 * sc)} ${fmt_f64(cy + y1 * sc)} l ${fmt_f64(cx + x2 * sc)} ${fmt_f64(cy + y2 * sc)} l S\n")
+                    stream.push("BT /F1 9 Tf ${fmt_f64(cx + x2 * sc + 4.0)} ${fmt_f64(cy + y2 * sc - 3.0)} Td (${pdf_escape(text)}) Tj ET\n")
+                }
+                .Table { x, y, col_w, row_h, title, headers, rows } => {
+                    let cols = std.num.max(headers.len(), 2)
+                    let tw = col_w * cols.to_f64() * sc
+                    let th = row_h * (rows.len() + 2).to_f64() * sc
+                    let tx = cx + x * sc
+                    let ty = cy + y * sc - th
+                    stream.push("${fmt_f64(tx)} ${fmt_f64(ty)} ${fmt_f64(tw)} ${fmt_f64(th)} re S\n")
+                    stream.push("BT /F1 10 Tf ${fmt_f64(tx + 8.0)} ${fmt_f64(cy + y * sc - row_h * sc * 0.7)} Td (${pdf_escape(title)}) Tj ET\n")
+                    for ri in 0..rows.len() {
+                        let ry = cy + y * sc - (ri + 3).to_f64() * row_h * sc + 6.0
+                        for ci in 0..rows[ri].len() {
+                            stream.push("BT /F1 8 Tf ${fmt_f64(tx + ci.to_f64() * col_w * sc + 6.0)} ${fmt_f64(ry)} Td (${pdf_escape(rows[ri][ci])}) Tj ET\n")
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    } else {
+        // Project 3D solid edges into the PDF sheet viewport
+        let cs = cad_render.project_scene_for_canvas(res.bodies, doc.sketches, cam, .ShadedEdges, .Light, vw, vh)
+        stream.push("[] 0 d 0.12 0.24 0.42 RG 0.8 w\n")
+        for e in cs.edges {
+            let x0 = vx0 + e.x0.to_f64()
+            let y0 = vy0 + vh - e.y0.to_f64()
+            let x1 = vx0 + e.x1.to_f64()
+            let y1 = vy0 + vh - e.y1.to_f64()
+            stream.push("${fmt_f64(x0)} ${fmt_f64(y0)} m ${fmt_f64(x1)} ${fmt_f64(y1)} l S\n")
+        }
+    }
+
+    // Engineering Title Block (bottom-right of sheet)
+    let tb_x = pw - 330.0
+    let tb_y: f64 = 38.0
+    stream.push("[] 0 d 0.12 0.16 0.22 RG 1.0 w 0.97 0.98 0.99 rg\n")
+    stream.push("${fmt_f64(tb_x)} ${fmt_f64(tb_y)} 292 78 re B\n")
+    stream.push("${fmt_f64(tb_x)} ${fmt_f64(tb_y + 44.0)} m ${fmt_f64(tb_x + 292.0)} ${fmt_f64(tb_y + 44.0)} l S\n")
+    stream.push("${fmt_f64(tb_x + 150.0)} ${fmt_f64(tb_y)} m ${fmt_f64(tb_x + 150.0)} ${fmt_f64(tb_y + 44.0)} l S\n")
+    stream.push("0.08 0.12 0.18 rg\n")
+    stream.push("BT /F1 12 Tf ${fmt_f64(tb_x + 10.0)} ${fmt_f64(tb_y + 56.0)} Td (BLOOD CAD - ${pdf_escape(sheet_title)}) Tj ET\n")
+    stream.push("BT /F1 9 Tf ${fmt_f64(tb_x + 10.0)} ${fmt_f64(tb_y + 26.0)} Td (PART: ${pdf_escape(doc.name)}) Tj ET\n")
+    stream.push("BT /F1 9 Tf ${fmt_f64(tb_x + 10.0)} ${fmt_f64(tb_y + 11.0)} Td (UNITS: ${pdf_escape(doc.units)} | LAYERS: ${doc.layers.len()}) Tj ET\n")
+    stream.push("BT /F1 9 Tf ${fmt_f64(tb_x + 160.0)} ${fmt_f64(tb_y + 26.0)} Td (SHEET: A3 LANDSCAPE) Tj ET\n")
+    stream.push("BT /F1 9 Tf ${fmt_f64(tb_x + 160.0)} ${fmt_f64(tb_y + 11.0)} Td (TRIS: ${res.props.tri_count}) Tj ET\n")
+    stream.push("Q\n")
+
+    // Assemble standard PDF 1.4 object table with exact byte offsets
+    let pdf = "%PDF-1.4\n"
+    let o1 = pdf.len()
+    pdf.push("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+    let o2 = pdf.len()
+    pdf.push("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n")
+    let o3 = pdf.len()
+    pdf.push("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmt_f64(pw)} ${fmt_f64(ph)}] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n")
+    let o4 = pdf.len()
+    pdf.push("4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
+    let o5 = pdf.len()
+    pdf.push("5 0 obj\n<< /Length ${stream.len()} >>\nstream\n")
+    pdf.push(stream)
+    pdf.push("endstream\nendobj\n")
+    let xref = pdf.len()
+    pdf.push("xref\n0 6\n0000000000 65535 f \n")
+    pdf.push("${pad10(o1)} 00000 n \n")
+    pdf.push("${pad10(o2)} 00000 n \n")
+    pdf.push("${pad10(o3)} 00000 n \n")
+    pdf.push("${pad10(o4)} 00000 n \n")
+    pdf.push("${pad10(o5)} 00000 n \n")
+    pdf.push("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n")
+    pdf
+}
+
+priv fn pad10(n: u64) -> str {
+    let s = "$n"
+    let out = ""
+    let need = if s.len() < 10 { 10 - s.len() } else { 0 }
+    for _ in 0..need { out.push("0") }
+    out.push(s)
+    out
+}

@@ -61,4 +61,9 @@ test "STEP AP214, SVG view, and .bcad JSON project round-trip" {
     let xml_3mf = write_3mf_model(res.combined, "Bracket")
     assert detect_format("part.3mf") == .ThreeMf
     assert xml_3mf.contains("<model unit=\"millimeter\"") && xml_3mf.contains("<vertex ") && xml_3mf.contains("<triangle ")
+
+    let apt = cad_kernel.sample_apartment()
+    let pdf = write_pdf_drawing(apt, apt.rebuild(), cam, "A1 PLAN")
+    assert detect_format("sheet.pdf") == .Pdf
+    assert pdf.starts_with("%PDF-1.4") && pdf.contains("ROOM SCHEDULE") && pdf.contains("%%EOF")
 }

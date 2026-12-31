@@ -44,6 +44,7 @@ priv fn resolve_format(path: str, explicit: std.Option<ExportFormat>) -> ExportF
         .ThreeMf => .Threemf
         .Dxf => .Dxf
         .Svg => .Svg
+        .Pdf => .Pdf
         .Bcad => .Bcad
         _ => fail fail_export(.Format, "cannot infer export format from '$path'")
     }
@@ -62,6 +63,11 @@ priv fn format_text_for(d: cad_server.OpenDoc, fmt: ExportFormat, preset: cad_re
             let cam = cad_render.Camera.from_preset(preset, 100.0, res.props.bounds.center())
             cam.fit_bounds(res.props.bounds)
             cad_io.write_svg_view(res.bodies, doc.sketches, cam, 800.0, 600.0, doc.name)
+        }
+        .Pdf => {
+            let cam = cad_render.Camera.from_preset(preset, 100.0, res.props.bounds.center())
+            cam.fit_bounds(res.props.bounds)
+            cad_io.write_pdf_drawing(doc, res, cam, "A3 SHEET")
         }
         .Bcad => cad_io.write_project_json(doc)
     }

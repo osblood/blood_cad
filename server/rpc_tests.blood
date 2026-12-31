@@ -58,6 +58,11 @@ priv fn run_full_rpc_suite(state: std.sync.Mutex<WorkspaceState>) needs { std.sy
             )?
             assert threemf_text.contains("<model unit=\"millimeter\"") && threemf_text.contains("<triangle ")
 
+            let pdf_text = cad_server.export.ExportApi.export_text(
+                cad_server.export.ExportTextReq { document_id: doc.document_id.clone(), format: .Pdf }
+            )?
+            assert pdf_text.starts_with("%PDF-1.4") && pdf_text.contains("%%EOF")
+
             let png_res = cad_server.export.ExportApi.render_png(
                 cad_server.export.RenderImageReq {
                     document_id: doc.document_id.clone()

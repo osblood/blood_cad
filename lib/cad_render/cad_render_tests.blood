@@ -53,4 +53,9 @@ test "Wireframe, XRay, Gooch, and Light theme modes render cleanly" {
 
     let cut = render_viewport_opts(res.bodies, doc.sketches, cam, .ShadedEdges, .Dark, 120, 90, RenderOptions { section_z: .Some(6.0) })
     assert cut.pixels.len() == 120 * 90 * 4
+
+    let apt = cad_kernel.sample_apartment()
+    let d2 = render_drafting_2d(apt, .Dark, 160, 120, true, 1.0, 0.0, 0.0)
+    let lay = render_paper_layout(apt, apt.rebuild(), cam, .ShadedEdges, 0, 160, 120)
+    assert d2.pixels.len() == 160 * 120 * 4 && lay.pixels.len() == 160 * 120 * 4
 }

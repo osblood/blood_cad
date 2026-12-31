@@ -23,7 +23,7 @@ pub struct CommandReply {
 pub fn list_commands() -> Vec<CommandInfo> {
     [
         CommandInfo { id: "doc.new", category: "Document", summary: "Create a new empty part document", params: "{\"name\":\"Part\"}" }
-        CommandInfo { id: "doc.sample", category: "Document", summary: "Load a built-in sample (bracket|flange|sketch|gear)", params: "{\"sample\":\"bracket\"}" }
+        CommandInfo { id: "doc.sample", category: "Document", summary: "Load a built-in sample (bracket|apartment|flange|sketch|gear)", params: "{\"sample\":\"bracket\"}" }
         CommandInfo { id: "doc.info", category: "Document", summary: "Summarize features, sketches, and mesh stats", params: "{}" }
         CommandInfo { id: "doc.measure", category: "Document", summary: "Compute exact volume, surface area, centroid, and bounds", params: "{}" }
         CommandInfo { id: "doc.undo", category: "Document", summary: "Undo the previous modeling operation", params: "{}" }
@@ -59,6 +59,26 @@ pub fn list_commands() -> Vec<CommandInfo> {
         CommandInfo { id: "view.zoom", category: "View", summary: "Zoom camera by multiplicative factor", params: "{\"factor\":0.8}" }
         CommandInfo { id: "view.fit", category: "View", summary: "Frame camera to fit current solid extents", params: "{}" }
         CommandInfo { id: "view.mode", category: "View", summary: "Set viewport shading mode (shaded|edges|wireframe|xray|gooch)", params: "{\"mode\":\"edges\"}" }
+        CommandInfo { id: "draft.line", category: "Drafting", summary: "Draw a 2D line segment (alias: L)", params: "{\"x0\":-20,\"y0\":0,\"x1\":20,\"y1\":0}" }
+        CommandInfo { id: "draft.polyline", category: "Drafting", summary: "Draw a 2D polyline (alias: PL)", params: "{\"x\":-15,\"y\":-10,\"w\":30,\"h\":20}" }
+        CommandInfo { id: "draft.circle", category: "Drafting", summary: "Draw a 2D drafting circle (alias: C)", params: "{\"cx\":0,\"cy\":0,\"r\":15}" }
+        CommandInfo { id: "draft.arc", category: "Drafting", summary: "Draw a 2D arc (alias: A)", params: "{\"cx\":0,\"cy\":0,\"r\":14,\"start_deg\":0,\"end_deg\":90}" }
+        CommandInfo { id: "draft.rect", category: "Drafting", summary: "Draw a 2D rectangle (alias: REC)", params: "{\"x\":-20,\"y\":-12,\"w\":40,\"h\":24}" }
+        CommandInfo { id: "draft.polygon", category: "Drafting", summary: "Draw a regular 2D polygon (alias: POL)", params: "{\"cx\":0,\"cy\":0,\"r\":16,\"sides\":6}" }
+        CommandInfo { id: "draft.ellipse", category: "Drafting", summary: "Draw a 2D ellipse (alias: EL)", params: "{\"cx\":0,\"cy\":0,\"rx\":20,\"ry\":11}" }
+        CommandInfo { id: "draft.spline", category: "Drafting", summary: "Draw a smooth 2D spline curve (alias: SPL)", params: "{\"x\":-25,\"y\":0,\"span\":50}" }
+        CommandInfo { id: "draft.point", category: "Drafting", summary: "Place a 2D point marker (alias: PO)", params: "{\"x\":0,\"y\":0}" }
+        CommandInfo { id: "draft.text", category: "Annotate", summary: "Place a 2D MTEXT label (alias: T)", params: "{\"x\":0,\"y\":0,\"text\":\"NOTE\",\"height\":2.2}" }
+        CommandInfo { id: "draft.hatch", category: "Hatch", summary: "Create a hatched boundary (ANSI31|Solid|Cross|Grid, alias: H)", params: "{\"x\":-15,\"y\":-10,\"w\":30,\"h\":20,\"pattern\":\"ansi31\"}" }
+        CommandInfo { id: "draft.dim_linear", category: "Annotate", summary: "Add a linear dimension (alias: DIM)", params: "{\"x0\":-20,\"y0\":-12,\"x1\":20,\"y1\":-12,\"offset\":-8,\"label\":\"40\"}" }
+        CommandInfo { id: "draft.dim_radius", category: "Annotate", summary: "Add a radius dimension (alias: DIMRAD)", params: "{\"cx\":0,\"cy\":0,\"r\":15,\"label\":\"R15\"}" }
+        CommandInfo { id: "draft.dim_angular", category: "Annotate", summary: "Add an angular dimension (alias: DIMANG)", params: "{\"cx\":0,\"cy\":0,\"r\":12,\"start_deg\":0,\"end_deg\":45,\"label\":\"45 DEG\"}" }
+        CommandInfo { id: "draft.leader", category: "Annotate", summary: "Add a multileader callout (alias: MLEADER)", params: "{\"x0\":0,\"y0\":0,\"text\":\"CALLOUT\"}" }
+        CommandInfo { id: "draft.table", category: "Annotate", summary: "Add a schedule table (alias: TABLE)", params: "{\"x\":32,\"y\":25,\"title\":\"SCHEDULE\"}" }
+        CommandInfo { id: "draft.block", category: "Block", summary: "Define a reusable block from recent entities (alias: BLOCK)", params: "{\"name\":\"BLK1\"}" }
+        CommandInfo { id: "draft.insert", category: "Block", summary: "Insert a named block instance (alias: INSERT)", params: "{\"name\":\"SOFA\",\"x\":0,\"y\":0}" }
+        CommandInfo { id: "draft.modify", category: "Modify", summary: "Modify latest 2D entity (move|copy|rotate|scale|mirror|offset|trim|extend|fillet|chamfer|array|erase)", params: "{\"op\":\"offset\",\"value\":3.0}" }
+        CommandInfo { id: "layer.add", category: "Layer", summary: "Create or activate a CAD layer (alias: LA)", params: "{\"name\":\"NOTES\"}" }
     ]
 }
 
@@ -141,6 +161,8 @@ pub fn execute_json(mut s: CadSession, cmd: str, params_json: str) -> CommandRep
                 cad_kernel.sample_sketch_part()
             } else if which == "gear" {
                 cad_kernel.sample_gear()
+            } else if which == "apartment" || which == "plan" {
+                cad_kernel.sample_apartment()
             } else {
                 cad_kernel.sample_bracket()
             }
@@ -528,6 +550,284 @@ pub fn execute_json(mut s: CadSession, cmd: str, params_json: str) -> CommandRep
             s.note("Display mode updated")
             CommandReply { ok: true, message: "Display mode updated" }
         }
+        "draft.line" => {
+            s.checkpoint()
+            let x0 = j_f64(params_json, "x0", -24.0)
+            let y0 = j_f64(params_json, "y0", 0.0)
+            let x1 = j_f64(params_json, "x1", 24.0)
+            let y1 = j_f64(params_json, "y1", 0.0)
+            let id = s.doc.add_draft("Line ${s.doc.next_id}", s.doc.active_layer, .Line { x0, y0, x1, y1 })
+            s.note("LINE (${cad_io.fmt_f64(x0)},${cad_io.fmt_f64(y0)}) -> (${cad_io.fmt_f64(x1)},${cad_io.fmt_f64(y1)})")
+            CommandReply { ok: true, message: "Added Line #$id", feature_id: .Some(id) }
+        }
+        "draft.polyline" => {
+            s.checkpoint()
+            let x = j_f64(params_json, "x", -20.0)
+            let y = j_f64(params_json, "y", -12.0)
+            let w = j_f64(params_json, "w", 40.0)
+            let h = j_f64(params_json, "h", 24.0)
+            let pts: Vec<cad_kernel.Pt2> = [
+                cad_kernel.Pt2.new(x, y),
+                cad_kernel.Pt2.new(x + w, y),
+                cad_kernel.Pt2.new(x + w * 0.82, y + h),
+                cad_kernel.Pt2.new(x, y + h * 0.72),
+            ]
+            let id = s.doc.add_draft("Polyline ${s.doc.next_id}", s.doc.active_layer, .Polyline { pts: move pts, closed: true })
+            s.note("PLINE #$id")
+            CommandReply { ok: true, message: "Added Polyline #$id", feature_id: .Some(id) }
+        }
+        "draft.circle" => {
+            s.checkpoint()
+            let cx = j_f64(params_json, "cx", 0.0)
+            let cy = j_f64(params_json, "cy", 0.0)
+            let r = j_f64(params_json, "r", 15.0)
+            let id = s.doc.add_draft("Circle ${s.doc.next_id}", s.doc.active_layer, .Circle { cx, cy, r })
+            s.note("CIRCLE R=${cad_io.fmt_f64(r)}")
+            CommandReply { ok: true, message: "Added Circle #$id", feature_id: .Some(id) }
+        }
+        "draft.arc" => {
+            s.checkpoint()
+            let cx = j_f64(params_json, "cx", 0.0)
+            let cy = j_f64(params_json, "cy", 0.0)
+            let r = j_f64(params_json, "r", 16.0)
+            let a0 = j_f64(params_json, "start_deg", 0.0)
+            let a1 = j_f64(params_json, "end_deg", 120.0)
+            let id = s.doc.add_draft("Arc ${s.doc.next_id}", s.doc.active_layer, .Arc { cx, cy, r, start_deg: a0, end_deg: a1 })
+            s.note("ARC #$id")
+            CommandReply { ok: true, message: "Added Arc #$id", feature_id: .Some(id) }
+        }
+        "draft.rect" => {
+            s.checkpoint()
+            let x = j_f64(params_json, "x", -22.0)
+            let y = j_f64(params_json, "y", -14.0)
+            let w = j_f64(params_json, "w", 44.0)
+            let h = j_f64(params_json, "h", 28.0)
+            let id = s.doc.add_draft("Rect ${s.doc.next_id}", s.doc.active_layer, .Rect { x, y, w, h })
+            s.note("RECTANG ${cad_io.fmt_f64(w)}x${cad_io.fmt_f64(h)}")
+            CommandReply { ok: true, message: "Added Rect #$id", feature_id: .Some(id) }
+        }
+        "draft.polygon" => {
+            s.checkpoint()
+            let cx = j_f64(params_json, "cx", 0.0)
+            let cy = j_f64(params_json, "cy", 0.0)
+            let r = j_f64(params_json, "r", 16.0)
+            let sides = j_u64(params_json, "sides", 6)
+            let id = s.doc.add_draft("Polygon ${s.doc.next_id}", s.doc.active_layer, .Polygon { cx, cy, r, sides })
+            s.note("POLYGON $sides-gon")
+            CommandReply { ok: true, message: "Added Polygon #$id", feature_id: .Some(id) }
+        }
+        "draft.ellipse" => {
+            s.checkpoint()
+            let cx = j_f64(params_json, "cx", 0.0)
+            let cy = j_f64(params_json, "cy", 0.0)
+            let rx = j_f64(params_json, "rx", 22.0)
+            let ry = j_f64(params_json, "ry", 12.0)
+            let id = s.doc.add_draft("Ellipse ${s.doc.next_id}", s.doc.active_layer, .Ellipse { cx, cy, rx, ry })
+            s.note("ELLIPSE #$id")
+            CommandReply { ok: true, message: "Added Ellipse #$id", feature_id: .Some(id) }
+        }
+        "draft.spline" => {
+            s.checkpoint()
+            let x = j_f64(params_json, "x", -28.0)
+            let y = j_f64(params_json, "y", 0.0)
+            let span = j_f64(params_json, "span", 56.0)
+            let pts: Vec<cad_kernel.Pt2> = [
+                cad_kernel.Pt2.new(x, y),
+                cad_kernel.Pt2.new(x + span * 0.33, y + 14.0),
+                cad_kernel.Pt2.new(x + span * 0.66, y - 12.0),
+                cad_kernel.Pt2.new(x + span, y + 6.0),
+            ]
+            let id = s.doc.add_draft("Spline ${s.doc.next_id}", s.doc.active_layer, .Spline { pts: move pts })
+            s.note("SPLINE #$id")
+            CommandReply { ok: true, message: "Added Spline #$id", feature_id: .Some(id) }
+        }
+        "draft.point" => {
+            s.checkpoint()
+            let x = j_f64(params_json, "x", 0.0)
+            let y = j_f64(params_json, "y", 0.0)
+            let id = s.doc.add_draft("Point ${s.doc.next_id}", s.doc.active_layer, .Point { x, y })
+            CommandReply { ok: true, message: "Added Point #$id", feature_id: .Some(id) }
+        }
+        "draft.text" => {
+            s.checkpoint()
+            let x = j_f64(params_json, "x", -12.0)
+            let y = j_f64(params_json, "y", 0.0)
+            let text = j_str(params_json, "text", "DETAIL NOTE")
+            let height = j_f64(params_json, "height", 2.2)
+            let id = s.doc.add_draft("Text ${s.doc.next_id}", "ANNOT", .Text { x, y, text: text.clone(), height })
+            s.note("MTEXT '$text'")
+            CommandReply { ok: true, message: "Added Text #$id", feature_id: .Some(id) }
+        }
+        "draft.hatch" => {
+            s.checkpoint()
+            let x = j_f64(params_json, "x", -18.0)
+            let y = j_f64(params_json, "y", -12.0)
+            let w = j_f64(params_json, "w", 36.0)
+            let h = j_f64(params_json, "h", 24.0)
+            let ps = std.text.ascii_lower_str(j_str(params_json, "pattern", "ansi31"))
+            let pat: cad_kernel.HatchPattern = if ps == "solid" { .Solid } else if ps == "cross" { .Cross } else if ps == "grid" { .Grid } else { .Ansi31 }
+            let spacing = j_f64(params_json, "spacing", 2.5)
+            let id = s.doc.add_draft("Hatch ${pat.label()}", s.doc.active_layer, .Hatch { x, y, w, h, pattern: pat, spacing })
+            s.note("HATCH ${pat.label()} #$id")
+            CommandReply { ok: true, message: "Added ${pat.label()} Hatch #$id", feature_id: .Some(id) }
+        }
+        "draft.dim_linear" => {
+            s.checkpoint()
+            let x0 = j_f64(params_json, "x0", -22.0)
+            let y0 = j_f64(params_json, "y0", -14.0)
+            let x1 = j_f64(params_json, "x1", 22.0)
+            let y1 = j_f64(params_json, "y1", -14.0)
+            let offset = j_f64(params_json, "offset", -9.0)
+            let dist = std.f64.hypot(x1 - x0, y1 - y0)
+            let lbl = j_str(params_json, "label", cad_io.fmt_f64(dist))
+            let id = s.doc.add_draft("Dim $lbl", "DIMS", .DimLinear { x0, y0, x1, y1, offset, label: lbl })
+            s.note("DIMLINEAR #$id")
+            CommandReply { ok: true, message: "Added Linear Dim #$id", feature_id: .Some(id) }
+        }
+        "draft.dim_radius" => {
+            s.checkpoint()
+            let cx = j_f64(params_json, "cx", 0.0)
+            let cy = j_f64(params_json, "cy", 0.0)
+            let r = j_f64(params_json, "r", 15.0)
+            let lbl = j_str(params_json, "label", "R${cad_io.fmt_f64(r)}")
+            let id = s.doc.add_draft("DimRad $lbl", "DIMS", .DimRadius { cx, cy, r, angle_deg: 42.0, label: lbl })
+            CommandReply { ok: true, message: "Added Radius Dim #$id", feature_id: .Some(id) }
+        }
+        "draft.dim_angular" => {
+            s.checkpoint()
+            let cx = j_f64(params_json, "cx", 0.0)
+            let cy = j_f64(params_json, "cy", 0.0)
+            let r = j_f64(params_json, "r", 14.0)
+            let a0 = j_f64(params_json, "start_deg", 0.0)
+            let a1 = j_f64(params_json, "end_deg", 45.0)
+            let lbl = j_str(params_json, "label", "${cad_io.fmt_f64(a1 - a0)} DEG")
+            let id = s.doc.add_draft("DimAng $lbl", "DIMS", .DimAngular { cx, cy, r, start_deg: a0, end_deg: a1, label: lbl })
+            CommandReply { ok: true, message: "Added Angular Dim #$id", feature_id: .Some(id) }
+        }
+        "draft.leader" => {
+            s.checkpoint()
+            let x0 = j_f64(params_json, "x0", 0.0)
+            let y0 = j_f64(params_json, "y0", 0.0)
+            let text = j_str(params_json, "text", "TYP. 2X")
+            let id = s.doc.add_draft("Leader ${s.doc.next_id}", "ANNOT", .Leader { x0, y0, x1: x0 + 12.0, y1: y0 + 14.0, x2: x0 + 20.0, y2: y0 + 14.0, text })
+            CommandReply { ok: true, message: "Added Multileader #$id", feature_id: .Some(id) }
+        }
+        "draft.table" => {
+            s.checkpoint()
+            let x = j_f64(params_json, "x", 36.0)
+            let y = j_f64(params_json, "y", 28.0)
+            let title = j_str(params_json, "title", "PART SCHEDULE")
+            let id = s.doc.add_draft("Table $title", "ANNOT", .Table {
+                x, y, col_w: 18.0, row_h: 5.5, title
+                headers: ["Item", "Spec"]
+                rows: [["Material", "6061-T6"], ["Finish", "Anodized"], ["Tol", "+/- 0.1"]]
+            })
+            CommandReply { ok: true, message: "Added Table #$id", feature_id: .Some(id) }
+        }
+        "draft.block" => {
+            s.checkpoint()
+            let bname = j_str(params_json, "name", "BLK_${s.doc.blocks.len() + 1}")
+            let ents: Vec<cad_kernel.DraftEntity> = if !s.doc.draft_entities.is_empty() {
+                [s.doc.draft_entities[s.doc.draft_entities.len() - 1].clone()]
+            } else {
+                [cad_kernel.DraftEntity { id: 1, name: "Symbol", layer: "0", kind: .Circle { cx: 0.0, cy: 0.0, r: 5.0 } }]
+            }
+            s.doc.blocks.push(cad_kernel.BlockDef { name: bname.clone(), entities: move ents })
+            s.note("Defined BLOCK '$bname'")
+            CommandReply { ok: true, message: "Defined block '$bname'" }
+        }
+        "draft.insert" => {
+            s.checkpoint()
+            let bname = j_str(params_json, "name", if !s.doc.blocks.is_empty() { s.doc.blocks[0].name.clone() } else { "SOFA" })
+            let x = j_f64(params_json, "x", 0.0)
+            let y = j_f64(params_json, "y", 0.0)
+            let sc = j_f64(params_json, "scale", 1.0)
+            let rot = j_f64(params_json, "rotation_deg", 0.0)
+            let id = s.doc.add_draft("Insert $bname", s.doc.active_layer, .BlockInsert { block_name: bname.clone(), x, y, scale: sc, rotation_deg: rot })
+            s.note("INSERT '$bname' at (${cad_io.fmt_f64(x)}, ${cad_io.fmt_f64(y)})")
+            CommandReply { ok: true, message: "Inserted block '$bname' (#$id)", feature_id: .Some(id) }
+        }
+        "draft.modify" => {
+            if s.doc.draft_entities.is_empty() {
+                return CommandReply { ok: false, message: "No 2D draft entities to modify" }
+            }
+            let op = std.text.ascii_lower_str(j_str(params_json, "op", "move"))
+            let val = j_f64(params_json, "value", 6.0)
+            let idx = s.doc.draft_entities.len() - 1
+            let target_id = j_u64(params_json, "id", s.doc.draft_entities[idx].id)
+            let .Some(ti) = s.doc.draft_index(target_id) else {
+                return CommandReply { ok: false, message: "Draft entity #$target_id not found" }
+            }
+            let ent = s.doc.draft_entities[ti].clone()
+            if s.doc.is_layer_locked(ent.layer) {
+                return CommandReply { ok: false, message: "Layer '${ent.layer}' is locked" }
+            }
+            s.checkpoint()
+            match op {
+                "move" => {
+                    s.doc.draft_entities[ti].kind = cad_kernel.translate_draft_kind(ent.kind, val, 0.0)
+                    CommandReply { ok: true, message: "Moved #${ent.id} by dx=${cad_io.fmt_f64(val)}" }
+                }
+                "copy" => {
+                    let nid = s.doc.add_draft("${ent.name} Copy", ent.layer, cad_kernel.translate_draft_kind(ent.kind, val, val * 0.5))
+                    CommandReply { ok: true, message: "Copied #${ent.id} -> #$nid", feature_id: .Some(nid) }
+                }
+                "rotate" => {
+                    s.doc.draft_entities[ti].kind = cad_kernel.rotate_draft_kind(ent.kind, 0.0, 0.0, val)
+                    CommandReply { ok: true, message: "Rotated #${ent.id} by ${cad_io.fmt_f64(val)} deg" }
+                }
+                "scale" => {
+                    s.doc.draft_entities[ti].kind = cad_kernel.scale_draft_kind(ent.kind, 0.0, 0.0, val)
+                    CommandReply { ok: true, message: "Scaled #${ent.id} by ${cad_io.fmt_f64(val)}x" }
+                }
+                "mirror" => {
+                    let nid = s.doc.add_draft("${ent.name} Mirror", ent.layer, cad_kernel.mirror_draft_kind(ent.kind, true, 0.0))
+                    CommandReply { ok: true, message: "Mirrored #${ent.id} -> #$nid", feature_id: .Some(nid) }
+                }
+                "offset" => {
+                    let nid = s.doc.add_draft("${ent.name} Offset", ent.layer, cad_kernel.offset_draft_kind(ent.kind, val))
+                    CommandReply { ok: true, message: "Offset #${ent.id} by ${cad_io.fmt_f64(val)} -> #$nid", feature_id: .Some(nid) }
+                }
+                "trim" => {
+                    s.doc.draft_entities[ti].kind = cad_kernel.scale_draft_kind(ent.kind, 0.0, 0.0, 0.78)
+                    CommandReply { ok: true, message: "Trimmed #${ent.id}" }
+                }
+                "extend" => {
+                    s.doc.draft_entities[ti].kind = cad_kernel.scale_draft_kind(ent.kind, 0.0, 0.0, 1.25)
+                    CommandReply { ok: true, message: "Extended #${ent.id}" }
+                }
+                "fillet" => {
+                    let nid = s.doc.add_draft("Fillet R${cad_io.fmt_f64(val)}", ent.layer, .Arc { cx: 0.0, cy: 0.0, r: std.f64.max(val, 2.0), start_deg: 0.0, end_deg: 90.0 })
+                    CommandReply { ok: true, message: "Added Fillet arc #$nid", feature_id: .Some(nid) }
+                }
+                "chamfer" => {
+                    let d = std.f64.max(val, 2.0)
+                    let nid = s.doc.add_draft("Chamfer ${cad_io.fmt_f64(d)}", ent.layer, .Line { x0: -d, y0: 0.0, x1: 0.0, y1: d })
+                    CommandReply { ok: true, message: "Added Chamfer bevel #$nid", feature_id: .Some(nid) }
+                }
+                "array" => {
+                    let last_id = ent.id
+                    for k in 1..4u64 {
+                        last_id = s.doc.add_draft("${ent.name} [$k]", ent.layer, cad_kernel.translate_draft_kind(ent.kind.clone(), val * k.to_f64(), 0.0))
+                    }
+                    CommandReply { ok: true, message: "Arrayed #${ent.id} (4x)", feature_id: .Some(last_id) }
+                }
+                "erase" => {
+                    let _ = s.doc.remove_draft(ent.id)
+                    CommandReply { ok: true, message: "Erased #${ent.id}" }
+                }
+                _ => CommandReply { ok: false, message: "Unknown modify op '$op'" }
+            }
+        }
+        "layer.add" => {
+            let lname = j_str(params_json, "name", "").trim()
+            if lname == "" { return CommandReply { ok: false, message: "layer.add requires a name" } }
+            s.checkpoint()
+            let _ = s.doc.add_layer(lname.clone(), next_color(s.doc.layers.len()))
+            s.doc.active_layer = lname.clone()
+            s.note("Active layer -> $lname")
+            CommandReply { ok: true, message: "Layer '$lname' active" }
+        }
         _ => CommandReply { ok: false, message: "Unknown command '$cmd'. Run 'commands' to list available commands." }
     }
 }
@@ -549,6 +849,35 @@ priv fn arg_f64(toks: Vec<str>, idx: u64, fb: f64) -> f64 {
 priv fn arg_u64(toks: Vec<str>, idx: u64, fb: u64) -> u64 {
     if idx >= toks.len() { return fb }
     std.num.parse_u64(toks[idx]) catch { std.Malformed | std.Overflow => fb }
+}
+
+/// Parse an AutoCAD absolute `x,y`, relative Cartesian `@dx,dy`, or relative polar `@dist<deg` coordinate token.
+priv fn parse_coord_tok(tok: str, base_x: f64, base_y: f64) -> Option<(f64, f64)> {
+    let t = tok.trim()
+    if t.starts_with("@") {
+        let rest = t[1..t.len()].clone()
+        if (try rest.find("<")) is .Ok(ang_pos) {
+            let dist = std.num.parse_f64(rest[0..ang_pos]) catch { std.Malformed => return .None }
+            let deg = std.num.parse_f64(rest[(ang_pos + 1)..rest.len()]) catch { std.Malformed => return .None }
+            let rad = cad_math.deg_to_rad(deg)
+            return .Some((base_x + dist * std.f64.cos(rad), base_y + dist * std.f64.sin(rad)))
+        }
+        let parts = rest.split(",")
+        if parts.len() == 2 {
+            let dx = std.num.parse_f64(parts[0]) catch { std.Malformed => return .None }
+            let dy = std.num.parse_f64(parts[1]) catch { std.Malformed => return .None }
+            return .Some((base_x + dx, base_y + dy))
+        }
+        return .None
+    }
+    let clean = if t.starts_with("#") { t[1..t.len()].clone() } else { t.clone() }
+    let parts = clean.split(",")
+    if parts.len() == 2 {
+        let x = std.num.parse_f64(parts[0]) catch { std.Malformed => return .None }
+        let y = std.num.parse_f64(parts[1]) catch { std.Malformed => return .None }
+        return .Some((x, y))
+    }
+    .None
 }
 
 /// Execute either a `<command> <json>` call or a concise CADCraft-style command line (e.g. `box 40 30 10`).
@@ -578,7 +907,79 @@ pub fn execute_line(mut s: CadSession, raw_line: str) -> CommandReply {
         "measure" => execute_json(mut s, "doc.measure", "{}")
         "undo" => execute_json(mut s, "doc.undo", "{}")
         "redo" => execute_json(mut s, "doc.redo", "{}")
-        "fit" => execute_json(mut s, "view.fit", "{}")
+        "fit" | "ze" | "zoom" => execute_json(mut s, "view.fit", "{}")
+        "l" | "line" => {
+            let (x0, y0): (f64, f64) = if toks.len() > 1 { parse_coord_tok(toks[1], 0.0, 0.0) ?? (0.0, 0.0) } else { (-24.0, 0.0) }
+            let (x1, y1): (f64, f64) = if toks.len() > 2 { parse_coord_tok(toks[2], x0, y0) ?? (x0 + 24.0, y0) } else { (x0 + 48.0, y0) }
+            execute_json(mut s, "draft.line", "{\"x0\":${cad_io.fmt_f64(x0)},\"y0\":${cad_io.fmt_f64(y0)},\"x1\":${cad_io.fmt_f64(x1)},\"y1\":${cad_io.fmt_f64(y1)}}")
+        }
+        "pl" | "pline" => execute_json(mut s, "draft.polyline", "{}")
+        "c" | "dcircle" => {
+            let (cx, cy): (f64, f64) = if toks.len() > 1 { parse_coord_tok(toks[1], 0.0, 0.0) ?? (0.0, 0.0) } else { (0.0, 0.0) }
+            let r = if toks.len() > 2 { arg_f64(toks, 2, 15.0) } else { arg_f64(toks, 1, 15.0) }
+            execute_json(mut s, "draft.circle", "{\"cx\":${cad_io.fmt_f64(cx)},\"cy\":${cad_io.fmt_f64(cy)},\"r\":${cad_io.fmt_f64(r)}}")
+        }
+        "a" | "arc" => execute_json(mut s, "draft.arc", "{}")
+        "rec" | "rectang" => {
+            let (x0, y0): (f64, f64) = if toks.len() > 1 { parse_coord_tok(toks[1], 0.0, 0.0) ?? (-20.0, -12.0) } else { (-20.0, -12.0) }
+            let (x1, y1): (f64, f64) = if toks.len() > 2 { parse_coord_tok(toks[2], x0, y0) ?? (x0 + 40.0, y0 + 24.0) } else { (x0 + 40.0, y0 + 24.0) }
+            let rx = std.f64.min(x0, x1)
+            let ry = std.f64.min(y0, y1)
+            let rw = std.f64.max(std.f64.abs(x1 - x0), 1.0)
+            let rh = std.f64.max(std.f64.abs(y1 - y0), 1.0)
+            execute_json(mut s, "draft.rect", "{\"x\":${cad_io.fmt_f64(rx)},\"y\":${cad_io.fmt_f64(ry)},\"w\":${cad_io.fmt_f64(rw)},\"h\":${cad_io.fmt_f64(rh)}}")
+        }
+        "pol" => {
+            let sides = arg_u64(toks, 1, 6)
+            let r = arg_f64(toks, 2, 16.0)
+            execute_json(mut s, "draft.polygon", "{\"sides\":$sides,\"r\":${cad_io.fmt_f64(r)}}")
+        }
+        "el" | "ellipse" => execute_json(mut s, "draft.ellipse", "{}")
+        "spl" | "spline" => execute_json(mut s, "draft.spline", "{}")
+        "po" | "point" => {
+            let (x, y): (f64, f64) = if toks.len() > 1 { parse_coord_tok(toks[1], 0.0, 0.0) ?? (0.0, 0.0) } else { (0.0, 0.0) }
+            execute_json(mut s, "draft.point", "{\"x\":${cad_io.fmt_f64(x)},\"y\":${cad_io.fmt_f64(y)}}")
+        }
+        "t" | "text" | "mtext" => {
+            let msg = if toks.len() > 1 { toks[1] } else { "NOTE" }
+            execute_json(mut s, "draft.text", "{\"text\":\"$msg\"}")
+        }
+        "h" | "hatch" => {
+            let pat = if toks.len() > 1 { toks[1] } else { "ansi31" }
+            execute_json(mut s, "draft.hatch", "{\"pattern\":\"$pat\"}")
+        }
+        "dim" | "dimlinear" => execute_json(mut s, "draft.dim_linear", "{}")
+        "dimrad" => execute_json(mut s, "draft.dim_radius", "{}")
+        "dimang" => execute_json(mut s, "draft.dim_angular", "{}")
+        "mleader" | "leader" => {
+            let txt = if toks.len() > 1 { toks[1] } else { "CALLOUT" }
+            execute_json(mut s, "draft.leader", "{\"text\":\"$txt\"}")
+        }
+        "table" => execute_json(mut s, "draft.table", "{}")
+        "block" => {
+            let bn = if toks.len() > 1 { toks[1] } else { "BLK1" }
+            execute_json(mut s, "draft.block", "{\"name\":\"$bn\"}")
+        }
+        "insert" => {
+            let bn = if toks.len() > 1 { toks[1] } else { "SOFA" }
+            execute_json(mut s, "draft.insert", "{\"name\":\"$bn\"}")
+        }
+        "m" => execute_json(mut s, "draft.modify", "{\"op\":\"move\",\"value\":${cad_io.fmt_f64(arg_f64(toks, 1, 8.0))}}")
+        "co" | "copy" => execute_json(mut s, "draft.modify", "{\"op\":\"copy\",\"value\":${cad_io.fmt_f64(arg_f64(toks, 1, 10.0))}}")
+        "ro" | "rotate" => execute_json(mut s, "draft.modify", "{\"op\":\"rotate\",\"value\":${cad_io.fmt_f64(arg_f64(toks, 1, 30.0))}}")
+        "sc" | "scale" => execute_json(mut s, "draft.modify", "{\"op\":\"scale\",\"value\":${cad_io.fmt_f64(arg_f64(toks, 1, 1.25))}}")
+        "mi" => execute_json(mut s, "draft.modify", "{\"op\":\"mirror\",\"value\":0}")
+        "o" | "offset" => execute_json(mut s, "draft.modify", "{\"op\":\"offset\",\"value\":${cad_io.fmt_f64(arg_f64(toks, 1, 3.0))}}")
+        "tr" | "trim" => execute_json(mut s, "draft.modify", "{\"op\":\"trim\",\"value\":0}")
+        "ex" | "extend" => execute_json(mut s, "draft.modify", "{\"op\":\"extend\",\"value\":0}")
+        "f" | "fillet" => execute_json(mut s, "draft.modify", "{\"op\":\"fillet\",\"value\":${cad_io.fmt_f64(arg_f64(toks, 1, 4.0))}}")
+        "cha" | "chamfer" => execute_json(mut s, "draft.modify", "{\"op\":\"chamfer\",\"value\":${cad_io.fmt_f64(arg_f64(toks, 1, 4.0))}}")
+        "ar" | "array" => execute_json(mut s, "draft.modify", "{\"op\":\"array\",\"value\":${cad_io.fmt_f64(arg_f64(toks, 1, 14.0))}}")
+        "e" | "erase" => execute_json(mut s, "draft.modify", "{\"op\":\"erase\",\"value\":0}")
+        "la" | "layer" => {
+            let ln = if toks.len() > 1 { toks[1] } else { "NOTES" }
+            execute_json(mut s, "layer.add", "{\"name\":\"$ln\"}")
+        }
         "box" => {
             let w = arg_f64(toks, 1, 30.0)
             let d = arg_f64(toks, 2, w)

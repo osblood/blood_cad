@@ -152,6 +152,12 @@ priv fn write_export(doc: cad_kernel.CadDocument, res: cad_kernel.RebuildResult,
             let txt = cad_io.write_svg_view(res.bodies, doc.sketches, cam, 800.0, 600.0, doc.name)
             std.sys.write_text(out_path, txt) catch { _ => fail cad_io.IoErr { why: "Failed to write '$out_path'" } }
         }
+        .Pdf => {
+            let cam = cad_render.Camera.from_preset(preset, 100.0, res.props.bounds.center())
+            cam.fit_bounds(res.props.bounds)
+            let txt = cad_io.write_pdf_drawing(doc, res, cam, "A3 SHEET")
+            std.sys.write_text(out_path, txt) catch { _ => fail cad_io.IoErr { why: "Failed to write '$out_path'" } }
+        }
         _ => fail cad_io.IoErr { why: "Unsupported export format for '$out_path' (use .stl, .obj, .step, .dxf, .svg, or .bcad)" }
     }
 }
@@ -211,6 +217,8 @@ pub fn dispatch_cli(args: Vec<str>) -> Option<u8> needs { std.sys.Fs, std.sys.St
                 cad_kernel.sample_sketch_part()
             } else if sample == "gear" {
                 cad_kernel.sample_gear()
+            } else if sample == "apartment" {
+                cad_kernel.sample_apartment()
             } else {
                 cad_kernel.CadDocument.new("New Part")
             }

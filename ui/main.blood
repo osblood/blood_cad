@@ -28,8 +28,8 @@ priv fn parse_size_arg(raw: str) -> (u32, u32) {
 }
 
 priv fn compute_vp_size(win_w: u32, win_h: u32) -> (u32, u32) {
-    let vw = if win_w > 518 { win_w - 518 } else { 400u32 }
-    let vh = if win_h > 164 { win_h - 164 } else { 320u32 }
+    let vw = if win_w > 532 { win_w - 532 } else { 400u32 }
+    let vh = if win_h > 202 { win_h - 202 } else { 320u32 }
     (vw, vh)
 }
 
@@ -125,6 +125,10 @@ priv fn process_orders(mut s: Model) -> bool needs { std.sys.Fs } {
                 } else if format_idx == 5 {
                     let txt = cad_io.write_svg_view(res.bodies, doc.sketches, s.session.camera, 800.0, 600.0, doc.name)
                     (write_order_text(path, txt), "Wrote SVG View ($path)")
+                } else if format_idx == 6 {
+                    let title = if s.layout_tab == 1 { "A1 PLAN (1:50)" } else { "PART SHEET (1:1)" }
+                    let txt = cad_io.write_pdf_drawing(doc, res, s.session.camera, title)
+                    (write_order_text(path, txt), "Plotted Vector PDF ($path)")
                 } else {
                     let rt: cad_render.RenderTheme = if light_theme { .Light } else { .Dark }
                     let fb = cad_render.render_viewport(res.bodies, doc.sketches, s.session.camera, s.session.display_mode, rt, 1024, 768)

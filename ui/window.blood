@@ -1,9 +1,11 @@
-/// Native GPU desktop CAD workbench built PoraUI-first (`poraui.*`) with full-resolution 3D viewport and File/Export/CommandPalette modals.
+/// Native GPU desktop CAD workbench built PoraUI-first (`poraui.*`) with full 2D Drafting, 3D Parametric Modeling, Layers, Paper-Space Layouts, OSNAP, and PDF Plotting.
 namespace hcad_ui
 
 /// Capture scenes registered for headless PNG snap verification (`hcad_ui --scene ... --snap ...`).
-pub const SCENES: [str; 8] = [
+pub const SCENES: [str; 10] = [
     "part",
+    "apartment",
+    "layout",
     "empty",
     "sketch",
     "wireframe",
@@ -20,6 +22,21 @@ pub enum ActiveModal {
     NewDoc
     FileDialog
     Export
+    OsnapSettings
+}
+
+/// Object Snap (`OSNAP`) toggle flags matching CADCraft precision drafting.
+@derive(Copy, Eq)
+pub struct OsnapState {
+    pub enabled: bool = true
+    pub endpoint: bool = true
+    pub midpoint: bool = true
+    pub center: bool = true
+    pub quadrant: bool = false
+    pub intersection: bool = true
+    pub perpendicular: bool = true
+    pub tangent: bool = false
+    pub nearest: bool = false
 }
 
 /// Pending host filesystem order processed by `ui/main.blood` (keeps `ui.App.on` pure & hostless-testable).
@@ -32,8 +49,9 @@ pub enum FileOrder {
 /// Application messages for Elm-style PoraUI state updates.
 pub enum Msg {
     Noop
-    // Document tabs & modal management
+    // Document tabs, Paper-Space Layout tabs & modal management
     SwitchDocTab { nav: poraui.Navigation }
+    SetLayoutTab { idx: u64 }
     OpenModal { which: ActiveModal }
     CloseModal
     NewNameChanged { text: str }
@@ -49,19 +67,23 @@ pub enum Msg {
     ToggleExportAscii
     ToggleExportLight
     ConfirmExport
+    QuickPlotPdf
     // Command palette & toasts
     OpenCommandPalette
     PaletteEvent { ev: poraui.PickerEvent }
     DismissToast { key: str }
-    // Left palette tabs & disclosures
+    // Left palette tabs & collapsible disclosures
     ToolModeTab { nav: poraui.Navigation }
     ToggleGroupPrim
     ToggleGroupSolid
     ToggleGroupBool
+    ToggleGroupDraw
+    ToggleGroupAnnot
+    ToggleGroupModify
     // Right inspector tabs & tree filter
     InspectorTab { nav: poraui.Navigation }
     TreeFilterChanged { text: str }
-    // Primitives, sketches, solid ops, booleans, history
+    // 3D Primitives, sketches, solid ops, booleans, history
     AddBox
     AddCylinder
     AddSphere
@@ -84,15 +106,34 @@ pub enum Msg {
     LinearPatternSelected
     CircularPatternSelected
     ShellSelected
+    // 2D Drafting, Hatch, Annotation, Block & Modify commands
+    ExecQuick { line: str }
     SelectFeature { id: u64 }
+    SelectDraft { id: u64 }
     ToggleSuppress { id: u64 }
     MoveFeature { id: u64, up: bool }
     DeleteFeature { id: u64 }
+    DeleteDraft { id: u64 }
     AdjustSelected { delta: f64 }
-    SetFeatureColor { ev: poraui.ColorEvent }
+    RenameTextChanged { text: str }
+    ApplyRename
+    CycleSelectedLayer
+    CycleSelectedLinetype
+    SetSelectedColor { ev: poraui.ColorEvent }
+    // CAD Layer Manager
+    NewLayerChanged { text: str }
+    AddLayer
+    ActivateLayer { name: str }
+    ToggleLayerOn { idx: u64 }
+    ToggleLayerFreeze { idx: u64 }
+    ToggleLayerLock { idx: u64 }
+    ToggleLayerPlot { idx: u64 }
+    CycleLayerLinetype { idx: u64 }
+    CycleLayerWeight { idx: u64 }
+    SetActiveLayerColor { ev: poraui.ColorEvent }
+    // Undo / Redo & Parametric variables
     Undo
     Redo
-    // Parametric variables
     ParamNameChanged { text: str }
     ParamValChanged { text: str }
     AddParam
@@ -106,9 +147,17 @@ pub enum Msg {
     ToggleSection
     SetSectionZ { z: f32 }
     ToggleTheme
-    // Command bar
+    // Precision status bar & OSNAP toggles
+    ToggleGrid
+    ToggleSnap
+    ToggleOrthoDraft
+    TogglePolar
+    ToggleOsnapMaster
+    ToggleOsnapFlag { flag: u64 }
+    // Command bar & keyword chips
     CommandChanged { text: str }
     RunCommand
+    RunKeyword { cmd: str }
 }
 
 /// Complete Elm-style state for the Blood CAD PoraUI workbench.
@@ -121,15 +170,31 @@ pub struct Model {
     pub doc_tab: u64 = 0
     pub tool_tab: u64 = 0
     pub insp_tab: u64 = 0
+    pub layout_tab: u64 = 0
     pub grp_prim: bool = true
     pub grp_solid: bool = true
     pub grp_bool: bool = true
+    pub grp_draw: bool = true
+    pub grp_annot: bool = true
+    pub grp_mod: bool = true
     pub tree_filter: str = ""
+    pub selected_draft: Option<u64> = .None
+    pub rename_buf: str = ""
+    pub new_layer_name: str = "DETAILS"
     pub command_text: str = ""
-    pub status: str = "Ready — Blood CAD parametric workbench"
+    pub status: str = "Ready — Blood CAD 2D/3D parametric workbench"
     pub active_preset: cad_render.ViewPreset = .Iso
     pub section_enabled: bool = false
     pub section_z: f32 = 6.0
+    pub zoom_2d: f64 = 1.0
+    pub pan_2d_x: f64 = 0.0
+    pub pan_2d_y: f64 = 0.0
+    // Precision drafting status toggles
+    pub show_grid: bool = true
+    pub grid_snap: bool = true
+    pub ortho_draft: bool = false
+    pub polar_track: bool = true
+    pub osnap: OsnapState = OsnapState {}
     pub active_modal: ActiveModal = .None
     // New Document modal state
     pub new_name: str = "Custom Part"
@@ -137,7 +202,7 @@ pub struct Model {
     pub new_tpl_idx: u64 = 1
     // File dialog state
     pub file_path: str = "/tmp/blood_cad_part.bcad"
-    // Export modal state
+    // Export modal state (0=STL,1=OBJ,2=STEP,3=3MF,4=DXF,5=SVG,6=PDF,7=PNG)
     pub export_fmt_idx: u64 = 0
     pub export_path: str = "/tmp/blood_cad_export.stl"
     pub export_ascii: bool = false
@@ -151,11 +216,11 @@ pub struct Model {
     pub next_toast: u64 = 1
     // Pending host I/O orders processed in main.blood
     pub orders: Vec<FileOrder> = []
-    // GPU-uploaded 3D viewport image handle & size
+    // GPU-uploaded viewport image handle & size
     pub viewport_img: Option<ui.ImageId> = .None
     pub viewport_dirty: bool = true
-    pub vp_w: u32 = 762
-    pub vp_h: u32 = 656
+    pub vp_w: u32 = 748
+    pub vp_h: u32 = 624
 }
 
 priv fn make_theme(dark: bool) -> poraui.theme.Theme {
@@ -178,11 +243,11 @@ priv fn build_command_palette() -> poraui.PickerState {
 priv fn material_palette() -> [poraui.core.PickerColor; 6] {
     [
         poraui.core.PickerColor.from_linear(poraui.core.rgba32(0x589cd6ff)),
-        poraui.core.PickerColor.from_linear(poraui.core.rgba32(0x48b698ff)),
-        poraui.core.PickerColor.from_linear(poraui.core.rgba32(0xe6a24cff)),
+        poraui.core.PickerColor.from_linear(poraui.core.rgba32(0x34d380ff)),
+        poraui.core.PickerColor.from_linear(poraui.core.rgba32(0xfad630ff)),
         poraui.core.PickerColor.from_linear(poraui.core.rgba32(0xa880e0ff)),
         poraui.core.PickerColor.from_linear(poraui.core.rgba32(0xe06c80ff)),
-        poraui.core.PickerColor.from_linear(poraui.core.rgba32(0x8899aaff)),
+        poraui.core.PickerColor.from_linear(poraui.core.rgba32(0x9aa4b2ff)),
     ]
 }
 
@@ -215,6 +280,7 @@ priv fn export_ext(fmt_idx: u64) -> str {
     else if fmt_idx == 3 { ".3mf" }
     else if fmt_idx == 4 { ".dxf" }
     else if fmt_idx == 5 { ".svg" }
+    else if fmt_idx == 6 { ".pdf" }
     else { ".png" }
 }
 
@@ -244,6 +310,11 @@ priv fn mode_name(m: cad_render.DisplayMode) -> str {
     }
 }
 
+priv fn is_2d_draft_view(s: Model) -> bool {
+    if !s.session.doc.draft_entities.is_empty() && s.session.rebuild.bodies.is_empty() { return true }
+    s.tool_tab == 0 && !s.session.doc.draft_entities.is_empty()
+}
+
 pub fn Model.new(dark: bool) -> Model {
     let sess = cad_engine.CadSession.from_doc(cad_kernel.sample_bracket())
     sess.camera = cad_render.Camera { yaw_deg: 38.0, pitch_deg: 28.0, distance: 122.0, target: sess.rebuild.props.bounds.center(), fov_deg: 36.0, orthographic: false }
@@ -252,18 +323,42 @@ pub fn Model.new(dark: bool) -> Model {
         dark
         session: sess
         doc_path: "mounting_bracket.bcad"
+        tool_tab: 1
         cmd_palette: build_command_palette()
         status: "Loaded Mounting Bracket — 7 parametric features"
     }
 }
 
-/// Render the current 3D CAD viewport into an RGBA8 buffer for GPU texture upload.
+/// Render the active Model-Space (3D solid or 2D drafting) or Paper-Space Layout into an RGBA8 buffer.
 pub fn Model.render_rgba(s: Model, width: u32, height: u32) -> cad_render.FrameBuffer {
     let rtheme: cad_render.RenderTheme = if s.dark { .Dark } else { .Light }
+    if s.layout_tab > 0 {
+        return cad_render.render_paper_layout(
+            s.session.doc,
+            s.session.rebuild,
+            s.session.camera,
+            s.session.display_mode,
+            s.layout_tab - 1,
+            width,
+            height,
+        )
+    }
+    if is_2d_draft_view(s) {
+        return cad_render.render_drafting_2d(
+            s.session.doc,
+            rtheme,
+            width,
+            height,
+            s.show_grid,
+            s.zoom_2d,
+            s.pan_2d_x,
+            s.pan_2d_y,
+        )
+    }
     let opts = cad_render.RenderOptions {
         section_z: if s.section_enabled { .Some(s.section_z.to_f64()) } else { .None }
     }
-    let show_sketches: Vec<cad_sketch.Sketch> = if s.tool_tab == 1 || s.session.rebuild.bodies.is_empty() {
+    let show_sketches: Vec<cad_sketch.Sketch> = if s.tool_tab == 0 || s.session.rebuild.bodies.is_empty() {
         s.session.doc.sketches.clone()
     } else {
         []
@@ -284,51 +379,70 @@ pub fn Model.render_rgba(s: Model, width: u32, height: u32) -> cad_render.FrameB
 pub fn scene(name: str, dark: bool) -> Model {
     let m = Model.new(dark)
     match name {
+        "apartment" => {
+            m.session = cad_engine.CadSession.from_doc(cad_kernel.sample_apartment())
+            m.doc_tab = 1
+            m.tool_tab = 0
+            m.insp_tab = 1
+            m.layout_tab = 0
+            m.doc_path = "apartment.dxf"
+            m.status = "Apartment Plan — 7 layers, hatched walls, blocks, schedule & dimensions"
+        }
+        "layout" => {
+            m.session = cad_engine.CadSession.from_doc(cad_kernel.sample_apartment())
+            m.doc_tab = 1
+            m.tool_tab = 0
+            m.insp_tab = 1
+            m.layout_tab = 1
+            m.doc_path = "apartment.dxf"
+            m.status = "Paper Space: A1 Plan (1:50) — ready to Plot PDF"
+        }
         "empty" => {
             m.session = cad_engine.CadSession.new("Untitled Part")
-            m.doc_tab = 4
+            m.doc_tab = 5
+            m.tool_tab = 1
             m.doc_path = ""
-            m.status = "Empty workspace — add a 3D primitive or 2D sketch"
+            m.status = "Empty workspace — draft in 2D or add a 3D primitive"
         }
         "sketch" => {
             m.session = cad_engine.CadSession.from_doc(cad_kernel.sample_sketch_part())
             m.session.camera = cad_render.Camera { yaw_deg: 34.0, pitch_deg: 32.0, distance: 122.0, target: m.session.rebuild.props.bounds.center(), fov_deg: 36.0, orthographic: false }
-            m.doc_tab = 2
-            m.tool_tab = 1
+            m.doc_tab = 3
+            m.tool_tab = 0
             m.doc_path = "l_bracket_sketch.bcad"
             m.status = "L-Bracket Sketch — 10 geometric constraints solved"
         }
         "wireframe" => {
             m.session.display_mode = .Wireframe
-            m.insp_tab = 1
+            m.insp_tab = 2
             m.status = "Wireframe edge inspection"
         }
         "flange" => {
             m.session = cad_engine.CadSession.from_doc(cad_kernel.sample_flange())
             m.session.camera = cad_render.Camera { yaw_deg: 36.0, pitch_deg: 32.0, distance: 124.0, target: m.session.rebuild.props.bounds.center(), fov_deg: 36.0, orthographic: false }
-            m.doc_tab = 1
-            m.insp_tab = 2
+            m.doc_tab = 2
+            m.insp_tab = 3
             m.doc_path = "pipe_flange.bcad"
             m.status = "Pipe Flange — 6x circular bolt pattern"
         }
         "gear" => {
             m.session = cad_engine.CadSession.from_doc(cad_kernel.sample_gear())
             m.session.camera = cad_render.Camera { yaw_deg: 32.0, pitch_deg: 34.0, distance: 112.0, target: m.session.rebuild.props.bounds.center(), fov_deg: 36.0, orthographic: false }
-            m.doc_tab = 3
-            m.insp_tab = 2
+            m.doc_tab = 4
+            m.insp_tab = 3
             m.doc_path = "spur_gear_12t.bcad"
             m.status = "Spur Gear 12T — 4 parametric variables"
         }
         "export_modal" => {
             m.active_modal = .Export
-            m.export_fmt_idx = 2
-            m.export_path = "/tmp/mounting_bracket.step"
-            m.status = "Export STEP AP214 dialog"
+            m.export_fmt_idx = 6
+            m.export_path = "/tmp/mounting_bracket.pdf"
+            m.status = "Export / Plot PDF sheet dialog"
         }
         "new_modal" => {
             m.active_modal = .NewDoc
             m.new_name = "Drive Flange"
-            m.new_tpl_idx = 4
+            m.new_tpl_idx = 5
             m.status = "Create new parametric document"
         }
         _ => {}
@@ -357,11 +471,15 @@ pub fn Model.load_external_doc(mut s: Model, path: str, move doc: cad_kernel.Cad
 }
 
 priv fn tb_btn(variant: poraui.core.Variant, icon: Option<poraui.theme.IconName>) -> poraui.Button {
-    poraui.Button { variant, size: .Sm, radius: .Sm, icon, icon_gap: 5.0, inset: .Some(8.0) }
+    poraui.Button { variant, size: .Sm, radius: .Sm, icon, icon_gap: 5.0, inset: .Some(7.0) }
 }
 
 priv fn palette_btn(icon: Option<poraui.theme.IconName>) -> poraui.Button {
-    poraui.Button { variant: .Tertiary, size: .Sm, radius: .Sm, icon, icon_gap: 5.0, full_width: true, inset: .Some(6.0) }
+    poraui.Button { variant: .Tertiary, size: .Sm, radius: .Sm, icon, icon_gap: 4.0, full_width: true, inset: .Some(5.0) }
+}
+
+priv fn mini_toggle(variant: poraui.core.Variant) -> poraui.Button {
+    poraui.Button { variant, size: .Sm, radius: .Sm, inset: .Some(6.0) }
 }
 
 priv fn draw_prop_row(mut v: ui.View<Msg>, key: str, label: str, value: str, t: poraui.theme.Theme) {
@@ -373,26 +491,27 @@ priv fn draw_prop_row(mut v: ui.View<Msg>, key: str, label: str, value: str, t: 
 
 priv fn draw_toolbar(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
     let bar_st = ui.Style { bg: .Some(poraui.ink(t.surface)) }
-    v.row("topbar", ui.Box { w: .Fill, h: .Fixed(46.0), pad: ui.Insets.xy(10.0, 0.0), gap: 8.0, align: .Center, style: v.style(bar_st) }) { mut v =>
+    v.row("topbar", ui.Box { w: .Fill, h: .Fixed(46.0), pad: ui.Insets.xy(10.0, 0.0), gap: 6.0, align: .Center, style: v.style(bar_st) }) { mut v =>
         poraui.pora_icon(mut v, "logo", .Boxes, 18.0, t.accent, "")
         poraui.text(mut v, "brand", "Blood CAD", t, poraui.Text { size: t.font_md, face: ui.FACE_SEMIBOLD })
         if s.dirty {
-            poraui.chip(mut v, "dirty_chip", "Modified", t, poraui.Chip { color: .Warning, variant: .Soft, size: .Sm })
+            poraui.chip(mut v, "dirty_chip", "*", t, poraui.Chip { color: .Warning, variant: .Soft, size: .Sm })
         }
         poraui.toolbar(mut v, "main_tb", "CAD Actions", t) { mut v =>
             poraui.button(mut v, "tb_new", "New", t, tb_btn(.Ghost, .Some(.FilePlus)), Msg.OpenModal { which: .NewDoc })
             poraui.button(mut v, "tb_file", "File", t, tb_btn(.Ghost, .Some(.Folder)), Msg.OpenModal { which: .FileDialog })
             poraui.button(mut v, "tb_export", "Export", t, tb_btn(.Secondary, .Some(.Download)), Msg.OpenModal { which: .Export })
+            poraui.button(mut v, "tb_plot", "Plot PDF", t, tb_btn(.Ghost, .Some(.Save)), Msg.QuickPlotPdf)
             poraui.button(mut v, "tb_cmd", "Cmd", t, tb_btn(.Ghost, .Some(.Terminal)), Msg.OpenCommandPalette)
             poraui.separator(mut v, "sep_hist", .Vertical, t)
             poraui.button(mut v, "tb_undo", "Undo", t, poraui.Button { disabled: !s.session.history.can_undo(), ..tb_btn(.Ghost, .Some(.Undo2)) }, Msg.Undo)
             poraui.button(mut v, "tb_redo", "Redo", t, poraui.Button { disabled: !s.session.history.can_redo(), ..tb_btn(.Ghost, .Some(.Redo2)) }, Msg.Redo)
             poraui.separator(mut v, "sep_view", .Vertical, t)
-            poraui.toggle_button(mut v, "v_iso", "Iso", s.active_preset == .Iso, t, tb_btn(.Ghost, .None), Msg.SetPreset { preset: .Iso })
-            poraui.toggle_button(mut v, "v_top", "Top", s.active_preset == .Top, t, tb_btn(.Ghost, .None), Msg.SetPreset { preset: .Top })
-            poraui.toggle_button(mut v, "v_front", "Front", s.active_preset == .Front, t, tb_btn(.Ghost, .None), Msg.SetPreset { preset: .Front })
-            poraui.toggle_button(mut v, "v_right", "Right", s.active_preset == .Right, t, tb_btn(.Ghost, .None), Msg.SetPreset { preset: .Right })
-            poraui.toggle_button(mut v, "v_ortho", "Ortho", s.session.camera.orthographic, t, tb_btn(.Ghost, .None), Msg.ToggleOrtho)
+            poraui.toggle_button(mut v, "v_iso", "Iso", s.active_preset == .Iso, t, mini_toggle(.Ghost), Msg.SetPreset { preset: .Iso })
+            poraui.toggle_button(mut v, "v_top", "Top", s.active_preset == .Top, t, mini_toggle(.Ghost), Msg.SetPreset { preset: .Top })
+            poraui.toggle_button(mut v, "v_front", "Front", s.active_preset == .Front, t, mini_toggle(.Ghost), Msg.SetPreset { preset: .Front })
+            poraui.toggle_button(mut v, "v_right", "Right", s.active_preset == .Right, t, mini_toggle(.Ghost), Msg.SetPreset { preset: .Right })
+            poraui.toggle_button(mut v, "v_ortho", "Ortho", s.session.camera.orthographic, t, mini_toggle(.Ghost), Msg.ToggleOrtho)
             poraui.button(mut v, "v_fit", "Fit", t, tb_btn(.Ghost, .Some(.Maximize2)), Msg.FitView)
         }
         v.spacer("tb_flex", .Fill, .Hug)
@@ -409,36 +528,122 @@ priv fn draw_toolbar(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
 
 priv fn draw_doc_strip(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
     let strip_st = ui.Style { bg: .Some(poraui.ink(t.surface_secondary)) }
-    v.row("doc_strip", ui.Box { w: .Fill, h: .Fixed(40.0), pad: ui.Insets.xy(10.0, 0.0), gap: 8.0, align: .Center, style: v.style(strip_st) }) { mut v =>
-        let doc_items: [poraui.Item; 5] = [
+    v.row("doc_strip", ui.Box { w: .Fill, h: .Fixed(40.0), pad: ui.Insets.xy(10.0, 0.0), gap: 6.0, align: .Center, style: v.style(strip_st) }) { mut v =>
+        let doc_items: [poraui.Item; 6] = [
             poraui.Item { key: "bracket", label: "Bracket" },
+            poraui.Item { key: "apartment", label: "Apartment" },
             poraui.Item { key: "flange", label: "Flange" },
             poraui.Item { key: "sketch", label: "L-Sketch" },
-            poraui.Item { key: "gear", label: "Spur Gear" },
-            poraui.Item { key: "empty", label: "Untitled" },
+            poraui.Item { key: "gear", label: "Gear" },
+            poraui.Item { key: "empty", label: "Empty" },
         ]
         poraui.tabs(mut v, "doc_tabs", doc_items, s.doc_tab, t, poraui.Tabs { secondary: true, size: .Sm }) { nav => Msg.SwitchDocTab { nav } }
         v.spacer("doc_flex", .Fill, .Hug)
-        poraui.toggle_button(mut v, "m_edges", "Edges", s.session.display_mode == .ShadedEdges, t, tb_btn(.Ghost, .None), Msg.SetDisplay { mode: .ShadedEdges })
-        poraui.toggle_button(mut v, "m_wire", "Wire", s.session.display_mode == .Wireframe, t, tb_btn(.Ghost, .None), Msg.SetDisplay { mode: .Wireframe })
-        poraui.toggle_button(mut v, "m_gooch", "Gooch", s.session.display_mode == .Gooch, t, tb_btn(.Ghost, .None), Msg.SetDisplay { mode: .Gooch })
-        poraui.toggle_button(mut v, "m_xray", "X-Ray", s.session.display_mode == .XRay, t, tb_btn(.Ghost, .None), Msg.SetDisplay { mode: .XRay })
+        poraui.toggle_button(mut v, "m_edges", "Edges", s.session.display_mode == .ShadedEdges, t, mini_toggle(.Ghost), Msg.SetDisplay { mode: .ShadedEdges })
+        poraui.toggle_button(mut v, "m_wire", "Wire", s.session.display_mode == .Wireframe, t, mini_toggle(.Ghost), Msg.SetDisplay { mode: .Wireframe })
+        poraui.toggle_button(mut v, "m_gooch", "Gooch", s.session.display_mode == .Gooch, t, mini_toggle(.Ghost), Msg.SetDisplay { mode: .Gooch })
+        poraui.toggle_button(mut v, "m_xray", "X-Ray", s.session.display_mode == .XRay, t, mini_toggle(.Ghost), Msg.SetDisplay { mode: .XRay })
         poraui.toggle_button(mut v, "m_cut", "Section", s.section_enabled, t, tb_btn(.Outline, .Some(.Scissors)), Msg.ToggleSection)
         poraui.chip(mut v, "units_chip", s.session.doc.units, t, poraui.Chip { color: .Accent, variant: .Soft, size: .Sm })
     }
 }
 
 priv fn draw_tool_palette(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
-    poraui.surface(mut v, "left_palette", t, .Secondary, ui.Box { w: .Fixed(220.0), h: .Fill, pad: ui.Insets.all(8.0), gap: 8.0 }) { mut v =>
+    poraui.surface(mut v, "left_palette", t, .Secondary, ui.Box { w: .Fixed(228.0), h: .Fill, pad: ui.Insets.all(8.0), gap: 6.0 }) { mut v =>
         let mode_items: [poraui.Item; 2] = [
+            poraui.Item { key: "draft", label: "Drafting" },
             poraui.Item { key: "model", label: "Modeling" },
-            poraui.Item { key: "sketch", label: "2D Sketch" },
         ]
-        poraui.tabs(mut v, "tool_tabs", mode_items, s.tool_tab, t, poraui.Tabs { secondary: true, size: .Sm, item_width: 98.0 }) { nav => Msg.ToolModeTab { nav } }
+        poraui.tabs(mut v, "tool_tabs", mode_items, s.tool_tab, t, poraui.Tabs { secondary: true, size: .Sm, item_width: 102.0 }) { nav => Msg.ToolModeTab { nav } }
 
-        v.scroll("tool_scroll", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+        v.scroll("tool_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
             if s.tool_tab == 0 {
-                poraui.disclosure(mut v, "grp_prim", "3D Primitives", s.grp_prim, t, poraui.Disclosure { height: 126.0, trigger_height: 30.0, plain: true }, Msg.ToggleGroupPrim) { mut v =>
+                // CADCraft Drafting Tool Sets: Draw, Hatch/Annotate/Block, Modify
+                poraui.disclosure(mut v, "grp_draw", "Draw (2D)", s.grp_draw, t, poraui.Disclosure { height: 236.0, trigger_height: 28.0, plain: true }, Msg.ToggleGroupDraw) { mut v =>
+                    v.col("draw_grid", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                        v.row("dr1", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            poraui.button(mut v, "btn_line", "Line", t, palette_btn(.Some(.Minus)), Msg.ExecQuick { line: "L -25,0 @50,0" })
+                            poraui.button(mut v, "btn_pline", "Pline", t, palette_btn(.Some(.Compass)), Msg.ExecQuick { line: "PL" })
+                        }
+                        v.row("dr2", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            poraui.button(mut v, "btn_circ", "Circle", t, palette_btn(.Some(.Circle)), Msg.ExecQuick { line: "C 0,0 14" })
+                            poraui.button(mut v, "btn_arc", "Arc", t, palette_btn(.Some(.RotateCw)), Msg.ExecQuick { line: "A" })
+                        }
+                        v.row("dr3", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            poraui.button(mut v, "btn_rec", "Rect", t, palette_btn(.Some(.Square)), Msg.ExecQuick { line: "REC -20,-12 @40,24" })
+                            poraui.button(mut v, "btn_pol", "Poly", t, palette_btn(.Some(.Compass)), Msg.ExecQuick { line: "POL 6 16" })
+                        }
+                        v.row("dr4", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            poraui.button(mut v, "btn_ell", "Ellipse", t, palette_btn(.Some(.Circle)), Msg.ExecQuick { line: "EL" })
+                            poraui.button(mut v, "btn_spl", "Spline", t, palette_btn(.Some(.Sparkles)), Msg.ExecQuick { line: "SPL" })
+                        }
+                        v.row("dr5", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            poraui.button(mut v, "btn_slot", "Slot", t, palette_btn(.Some(.SlidersHorizontal)), Msg.AddSlotSketch)
+                            poraui.button(mut v, "btn_pt", "Point", t, palette_btn(.Some(.Plus)), Msg.ExecQuick { line: "PO 0,0" })
+                        }
+                        v.row("dr6", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            poraui.button(mut v, "btn_txt", "MText", t, palette_btn(.Some(.Terminal)), Msg.ExecQuick { line: "T SECTION-A" })
+                            poraui.button(mut v, "btn_blk", "Block", t, palette_btn(.Some(.Boxes)), Msg.ExecQuick { line: "BLOCK" })
+                        }
+                    }
+                }
+                poraui.separator(mut v, "sep_d1", .Horizontal, t)
+                poraui.disclosure(mut v, "grp_annot", "Hatch, Dim & Table", s.grp_annot, t, poraui.Disclosure { height: 200.0, trigger_height: 28.0, plain: true }, Msg.ToggleGroupAnnot) { mut v =>
+                    v.col("ann_grid", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                        v.row("ar1", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            poraui.button(mut v, "btn_h31", "ANSI31", t, palette_btn(.Some(.Grid2x2)), Msg.ExecQuick { line: "H ansi31" })
+                            poraui.button(mut v, "btn_hsol", "Solid", t, palette_btn(.Some(.Square)), Msg.ExecQuick { line: "H solid" })
+                        }
+                        v.row("ar2", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            poraui.button(mut v, "btn_hcrs", "Cross", t, palette_btn(.Some(.LayoutGrid)), Msg.ExecQuick { line: "H cross" })
+                            poraui.button(mut v, "btn_ins", "Insert", t, palette_btn(.Some(.Copy)), Msg.ExecQuick { line: "INSERT" })
+                        }
+                        v.row("ar3", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            poraui.button(mut v, "btn_dlin", "DimLin", t, palette_btn(.Some(.SlidersHorizontal)), Msg.ExecQuick { line: "DIM" })
+                            poraui.button(mut v, "btn_drad", "DimRad", t, palette_btn(.Some(.Circle)), Msg.ExecQuick { line: "DIMRAD" })
+                        }
+                        v.row("ar4", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            poraui.button(mut v, "btn_dang", "DimAng", t, palette_btn(.Some(.Compass)), Msg.ExecQuick { line: "DIMANG" })
+                            poraui.button(mut v, "btn_ldr", "Leader", t, palette_btn(.Some(.Play)), Msg.ExecQuick { line: "MLEADER TYP" })
+                        }
+                        v.row("ar5", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            poraui.button(mut v, "btn_tbl", "Table", t, palette_btn(.Some(.Columns2)), Msg.ExecQuick { line: "TABLE" })
+                            poraui.button(mut v, "btn_slv", "Solve", t, poraui.Button { variant: .Primary, ..palette_btn(.Some(.Play)) }, Msg.SolveSketch)
+                        }
+                    }
+                }
+                poraui.separator(mut v, "sep_d2", .Horizontal, t)
+                poraui.disclosure(mut v, "grp_mod", "Modify (2D)", s.grp_mod, t, poraui.Disclosure { height: 236.0, trigger_height: 28.0, plain: true }, Msg.ToggleGroupModify) { mut v =>
+                    v.col("mod_grid", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                        v.row("mr1", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            poraui.button(mut v, "btn_mv", "Move", t, palette_btn(.Some(.Move)), Msg.ExecQuick { line: "M 8" })
+                            poraui.button(mut v, "btn_cp", "Copy", t, palette_btn(.Some(.Copy)), Msg.ExecQuick { line: "CO 10" })
+                        }
+                        v.row("mr2", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            poraui.button(mut v, "btn_ro", "Rotate", t, palette_btn(.Some(.RotateCw)), Msg.ExecQuick { line: "RO 30" })
+                            poraui.button(mut v, "btn_sc", "Scale", t, palette_btn(.Some(.Maximize2)), Msg.ExecQuick { line: "SC 1.2" })
+                        }
+                        v.row("mr3", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            poraui.button(mut v, "btn_mi", "Mirror", t, palette_btn(.Some(.Columns2)), Msg.ExecQuick { line: "MI" })
+                            poraui.button(mut v, "btn_off", "Offset", t, palette_btn(.Some(.Layers)), Msg.ExecQuick { line: "O 3" })
+                        }
+                        v.row("mr4", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            poraui.button(mut v, "btn_tr", "Trim", t, palette_btn(.Some(.Scissors)), Msg.ExecQuick { line: "TR" })
+                            poraui.button(mut v, "btn_ex", "Extend", t, palette_btn(.Some(.Maximize2)), Msg.ExecQuick { line: "EX" })
+                        }
+                        v.row("mr5", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            poraui.button(mut v, "btn_fil", "Fillet", t, palette_btn(.Some(.Circle)), Msg.ExecQuick { line: "F 4" })
+                            poraui.button(mut v, "btn_cha", "Chamfer", t, palette_btn(.Some(.Square)), Msg.ExecQuick { line: "CHA 4" })
+                        }
+                        v.row("mr6", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            poraui.button(mut v, "btn_arr", "Array", t, palette_btn(.Some(.Grid2x2)), Msg.ExecQuick { line: "AR 12" })
+                            poraui.button(mut v, "btn_ers", "Erase", t, palette_btn(.Some(.Trash2)), Msg.ExecQuick { line: "E" })
+                        }
+                    }
+                }
+            } else {
+                // 3D Parametric Solid Modeling Tool Sets
+                poraui.disclosure(mut v, "grp_prim", "3D Primitives", s.grp_prim, t, poraui.Disclosure { height: 126.0, trigger_height: 28.0, plain: true }, Msg.ToggleGroupPrim) { mut v =>
                     v.col("prim_grid", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                         v.row("pr1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                             poraui.button(mut v, "btn_box", "Box", t, palette_btn(.Some(.Box)), Msg.AddBox)
@@ -455,7 +660,7 @@ priv fn draw_tool_palette(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) 
                     }
                 }
                 poraui.separator(mut v, "sep_p1", .Horizontal, t)
-                poraui.disclosure(mut v, "grp_solid", "Solid Features", s.grp_solid, t, poraui.Disclosure { height: 126.0, trigger_height: 30.0, plain: true }, Msg.ToggleGroupSolid) { mut v =>
+                poraui.disclosure(mut v, "grp_solid", "Solid Features", s.grp_solid, t, poraui.Disclosure { height: 126.0, trigger_height: 28.0, plain: true }, Msg.ToggleGroupSolid) { mut v =>
                     v.col("sol_grid", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                         v.row("sr1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                             poraui.button(mut v, "btn_ext", "Extrude", t, palette_btn(.Some(.Layers)), Msg.ExtrudeLastSketch)
@@ -472,7 +677,7 @@ priv fn draw_tool_palette(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) 
                     }
                 }
                 poraui.separator(mut v, "sep_p2", .Horizontal, t)
-                poraui.disclosure(mut v, "grp_bool", "Boolean & Pattern", s.grp_bool, t, poraui.Disclosure { height: 126.0, trigger_height: 30.0, plain: true }, Msg.ToggleGroupBool) { mut v =>
+                poraui.disclosure(mut v, "grp_bool", "Boolean & Pattern", s.grp_bool, t, poraui.Disclosure { height: 126.0, trigger_height: 28.0, plain: true }, Msg.ToggleGroupBool) { mut v =>
                     v.col("bool_grid", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                         v.row("br1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                             poraui.button(mut v, "btn_sub", "Subtract", t, palette_btn(.Some(.Scissors)), Msg.BoolSubtractLast)
@@ -488,28 +693,6 @@ priv fn draw_tool_palette(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) 
                         }
                     }
                 }
-            } else {
-                poraui.card(mut v, "sk_draw_card", t, poraui.Card { level: .Default, padding: 10.0, gap: 8.0 }) { mut v =>
-                    poraui.text(mut v, "sk_hdr", "2D Sketch Profiles (XY Plane)", t, poraui.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
-                    v.row("skr1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                        poraui.button(mut v, "btn_sk_rect", "Rect", t, palette_btn(.Some(.Square)), Msg.AddRectSketch)
-                        poraui.button(mut v, "btn_sk_circ", "Circle", t, palette_btn(.Some(.Circle)), Msg.AddCircleSketch)
-                    }
-                    v.row("skr2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                        poraui.button(mut v, "btn_sk_slot", "Slot", t, palette_btn(.Some(.SlidersHorizontal)), Msg.AddSlotSketch)
-                        poraui.button(mut v, "btn_sk_poly", "Hexagon", t, palette_btn(.Some(.Compass)), Msg.AddPolySketch)
-                    }
-                    poraui.separator(mut v, "sk_sep", .Horizontal, t)
-                    v.row("skr3", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                        poraui.button(mut v, "btn_sk_solve", "Solve", t, poraui.Button { variant: .Primary, ..palette_btn(.Some(.Play)) }, Msg.SolveSketch)
-                        poraui.button(mut v, "btn_sk_ext", "Extrude", t, palette_btn(.Some(.Layers)), Msg.ExtrudeLastSketch)
-                    }
-                }
-                poraui.card(mut v, "sk_solver_card", t, poraui.Card { level: .Default, padding: 10.0, gap: 6.0 }) { mut v =>
-                    poraui.text(mut v, "sk_c_hdr", "Constraint Solver", t, poraui.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
-                    poraui.text(mut v, "sk_c_desc", "Supports Horizontal, Vertical, Coincident, Distance, Radius, Parallel, Perpendicular, Equal & Tangent.", t, poraui.Text { size: t.font_xs, muted: true, width: .Fill })
-                    draw_prop_row(mut v, "sk_cnt", "Active Sketches", "${s.session.doc.sketches.len()}", t)
-                }
             }
         }
     }
@@ -521,13 +704,11 @@ priv fn draw_viewport(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
             if s.viewport_img is .Some(img_id) {
                 v.image("vp_img", ui.Size { w: s.vp_w.to_f32(), h: s.vp_h.to_f32() }, img_id)
             } else {
-                // Hostless fallback for Harness unit tests where no GPU texture exists
                 let bg_c = if s.dark { poraui.core.rgba32(0x1c2128ff) } else { poraui.core.rgba32(0xf3f6faff) }
                 v.col("vp_fallback", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(poraui.ink(bg_c)) }) }) { mut v =>
-                    poraui.text(mut v, "vp_info", "${s.session.doc.name} (${s.session.rebuild.props.tri_count} tris)", t, poraui.Text { muted: true })
+                    poraui.text(mut v, "vp_info", "${s.session.doc.name} (${s.session.rebuild.props.tri_count} tris, ${s.session.doc.draft_entities.len()} 2D)", t, poraui.Text { muted: true })
                 }
             }
-            // Interactive drag-to-orbit on viewport
             v.row("vp_interact", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.on_drag { ev =>
                     if ev.kind == .Move && (std.f32.abs(ev.dx) > 0.2 || std.f32.abs(ev.dy) > 0.2) {
@@ -535,37 +716,57 @@ priv fn draw_viewport(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
                     } else { .None }
                 }
             }
-            // Top-left subtle PoraUI viewport HUD overlay chips
+            // Top-left PoraUI viewport HUD chips
             v.row("vp_hud", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(10.0), gap: 6.0, align: .Center }) { mut v =>
-                poraui.chip(mut v, "hud_view", preset_name(s.active_preset), t, poraui.Chip { color: .Accent, variant: .Soft, size: .Md })
-                poraui.chip(mut v, "hud_proj", if s.session.camera.orthographic { "Ortho" } else { "Perspective" }, t, poraui.Chip { color: .Default, variant: .Secondary, size: .Md })
-                poraui.chip(mut v, "hud_mode", mode_name(s.session.display_mode), t, poraui.Chip { color: .Default, variant: .Secondary, size: .Md })
-                if s.section_enabled {
-                    poraui.chip(mut v, "hud_sec", "Section Z=${cad_io.fmt_f64(s.section_z.to_f64())} mm", t, poraui.Chip { color: .Warning, variant: .Soft, size: .Md, icon: .Some(.Scissors) })
+                if s.layout_tab > 0 {
+                    let lname = if s.layout_tab == 1 { "Paper: A1 Plan (1:50)" } else { "Paper: Part Sheet (1:1)" }
+                    poraui.chip(mut v, "hud_paper", lname, t, poraui.Chip { color: .Accent, variant: .Primary, size: .Md })
+                } else if is_2d_draft_view(s) {
+                    poraui.chip(mut v, "hud_2d", "Top | 2D Drafting", t, poraui.Chip { color: .Accent, variant: .Soft, size: .Md })
+                    poraui.chip(mut v, "hud_lay", "Layer: ${s.session.doc.active_layer}", t, poraui.Chip { color: .Default, variant: .Secondary, size: .Md })
+                } else {
+                    poraui.chip(mut v, "hud_view", preset_name(s.active_preset), t, poraui.Chip { color: .Accent, variant: .Soft, size: .Md })
+                    poraui.chip(mut v, "hud_proj", if s.session.camera.orthographic { "Ortho" } else { "Perspective" }, t, poraui.Chip { color: .Default, variant: .Secondary, size: .Md })
+                    poraui.chip(mut v, "hud_mode", mode_name(s.session.display_mode), t, poraui.Chip { color: .Default, variant: .Secondary, size: .Md })
+                    if s.section_enabled {
+                        poraui.chip(mut v, "hud_sec", "Section Z=${cad_io.fmt_f64(s.section_z.to_f64())}", t, poraui.Chip { color: .Warning, variant: .Soft, size: .Md, icon: .Some(.Scissors) })
+                    }
                 }
             }
         }
         poraui.separator(mut v, "sep_cmd", .Horizontal, t)
-        // Bottom CADCraft-style Command Bar using PoraUI input + buttons
+        // CADCraft Command Line with clickable [Keyword] prompt chips + AutoCAD alias input
         let cmd_bg = ui.Style { bg: .Some(poraui.ink(t.surface_secondary)) }
-        v.row("cmd_bar", ui.Box { w: .Fill, h: .Fixed(44.0), pad: ui.Insets.xy(10.0, 0.0), gap: 8.0, align: .Center, style: v.style(cmd_bg) }) { mut v =>
-            poraui.pora_icon(mut v, "cmd_ic", .Terminal, 15.0, t.accent, "")
-            poraui.input(
-                mut v,
-                "cmd_input",
-                "Command: box 40 30 12 | cyl 8 20 | hole 10 | slot | sample gear | measure",
-                s.command_text,
-                t,
-                poraui.Input { width: .Fill, size: .Sm },
-            ) { move txt => Msg.CommandChanged { text: txt } }
-            poraui.button(mut v, "cmd_run", "Run", t, tb_btn(.Primary, .Some(.Play)), Msg.RunCommand)
-            poraui.button(mut v, "cmd_all", "Palette", t, tb_btn(.Outline, .None), Msg.OpenCommandPalette)
+        v.col("cmd_panel", ui.Box { w: .Fill, h: .Fixed(76.0), pad: ui.Insets.xy(10.0, 5.0), gap: 4.0, style: v.style(cmd_bg) }) { mut v =>
+            v.row("kw_row", ui.Box { w: .Fill, h: .Fixed(26.0), gap: 4.0, align: .Center }) { mut v =>
+                poraui.text(mut v, "kw_lbl", "Keywords:", t, poraui.Text { size: t.font_xs, muted: true })
+                poraui.button(mut v, "kw_l", "[Line]", t, mini_toggle(.Ghost), Msg.RunKeyword { cmd: "L -20,0 @40,0" })
+                poraui.button(mut v, "kw_c", "[Circle]", t, mini_toggle(.Ghost), Msg.RunKeyword { cmd: "C 0,0 14" })
+                poraui.button(mut v, "kw_rec", "[Rect]", t, mini_toggle(.Ghost), Msg.RunKeyword { cmd: "REC -18,-10 @36,20" })
+                poraui.button(mut v, "kw_h", "[Hatch]", t, mini_toggle(.Ghost), Msg.RunKeyword { cmd: "H ansi31" })
+                poraui.button(mut v, "kw_dim", "[Dim]", t, mini_toggle(.Ghost), Msg.RunKeyword { cmd: "DIM" })
+                poraui.button(mut v, "kw_off", "[Offset]", t, mini_toggle(.Ghost), Msg.RunKeyword { cmd: "O 3" })
+                poraui.button(mut v, "kw_ze", "[ZE]", t, mini_toggle(.Ghost), Msg.RunKeyword { cmd: "ZE" })
+            }
+            v.row("cmd_bar", ui.Box { w: .Fill, h: .Fixed(34.0), gap: 6.0, align: .Center }) { mut v =>
+                poraui.pora_icon(mut v, "cmd_ic", .Terminal, 15.0, t.accent, "")
+                poraui.input(
+                    mut v,
+                    "cmd_input",
+                    "Command: L 0,0 @20<45 | REC -10,-10 @20,15 | H ansi31 | DIM | O 3 | box 40 30 12",
+                    s.command_text,
+                    t,
+                    poraui.Input { width: .Fill, size: .Sm },
+                ) { move txt => Msg.CommandChanged { text: txt } }
+                poraui.button(mut v, "cmd_run", "Run", t, tb_btn(.Primary, .Some(.Play)), Msg.RunCommand)
+                poraui.button(mut v, "cmd_all", "Palette", t, tb_btn(.Outline, .None), Msg.OpenCommandPalette)
+            }
         }
     }
 }
 
 priv fn draw_inspector_tree(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
-    poraui.search_field(mut v, "tree_search", "Filter features...", s.tree_filter, t, poraui.Input { width: .Fill, size: .Sm }) { move txt => Msg.TreeFilterChanged { text: txt } }
+    poraui.search_field(mut v, "tree_search", "Filter entities & features...", s.tree_filter, t, poraui.Input { width: .Fill, size: .Sm }) { move txt => Msg.TreeFilterChanged { text: txt } }
     v.row("origin_planes", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
         poraui.text(mut v, "orig_lbl", "Origin:", t, poraui.Text { size: t.font_xs, muted: true })
         poraui.chip(mut v, "pl_xy", "XY", t, poraui.Chip { color: .Default, variant: .Secondary, size: .Sm })
@@ -575,14 +776,14 @@ priv fn draw_inspector_tree(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme
     poraui.separator(mut v, "sep_orig", .Horizontal, t)
 
     let q = std.text.ascii_lower_str(s.tree_filter.trim())
-    if s.session.doc.features.is_empty() && s.session.doc.sketches.is_empty() {
+    if s.session.doc.features.is_empty() && s.session.doc.sketches.is_empty() && s.session.doc.draft_entities.is_empty() {
         poraui.empty_state(
             mut v,
             "tree_empty",
             t,
             poraui.EmptyState {
-                title: "Empty Part"
-                description: "Add a 3D primitive or 2D sketch from the palette, or load a sample template."
+                title: "Empty Drawing"
+                description: "Draw 2D geometry, add 3D primitives, or load the Apartment / Bracket sample."
                 icon: .Some(.Box)
                 surface: .Default
             },
@@ -593,50 +794,149 @@ priv fn draw_inspector_tree(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme
     }
 
     v.scroll("tree_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+        if !s.session.doc.draft_entities.is_empty() {
+            poraui.text(mut v, "dr_sec_lbl", "2D ENTITIES (${s.session.doc.draft_entities.len()})", t, poraui.Text { size: t.font_xs, muted: true, face: ui.FACE_SEMIBOLD })
+            for di in 0..s.session.doc.draft_entities.len() {
+                let ent = s.session.doc.draft_entities[di]
+                if q != "" && !std.text.ascii_lower_str(ent.name).contains(q) && !std.text.ascii_lower_str(ent.layer).contains(q) { continue }
+                let sel = s.selected_draft == .Some(ent.id)
+                let row_bg = if sel { t.soft(.Accent, false) } else { t.surface }
+                let row_st = ui.Style { bg: .Some(poraui.ink(row_bg)), radius: t.radius, border: if sel { .Some(poraui.ink(t.accent)) } else { .None }, border_w: if sel { 1.0 } else { 0.0 } }
+                v.row("dr_${ent.id}", ui.Box { w: .Fill, pad: ui.Insets.xy(4.0, 2.0), gap: 2.0, align: .Center, style: v.style(row_st) }) { mut v =>
+                    poraui.color_swatch(mut v, "sw", rgb_to_picker(s.session.doc.draft_color(ent)), 10.0, t)
+                    poraui.button(
+                        mut v,
+                        "sel",
+                        "${ent.name} [${ent.layer}]",
+                        t,
+                        poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, full_width: true, inset: .Some(4.0) },
+                        Msg.SelectDraft { id: ent.id },
+                    )
+                    poraui.button(
+                        mut v,
+                        "del",
+                        "Delete",
+                        t,
+                        poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Trash2), icon_only: true },
+                        Msg.DeleteDraft { id: ent.id },
+                    )
+                }
+            }
+        }
+        if !s.session.doc.blocks.is_empty() {
+            poraui.text(mut v, "blk_sec_lbl", "BLOCKS (${s.session.doc.blocks.len()})", t, poraui.Text { size: t.font_xs, muted: true, face: ui.FACE_SEMIBOLD })
+            for bi in 0..s.session.doc.blocks.len() {
+                let blk = s.session.doc.blocks[bi]
+                v.row("blk_$bi", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(6.0, 4.0), style: v.style(ui.Style { bg: .Some(poraui.ink(t.surface)), radius: t.radius }) }) { mut v =>
+                    poraui.text(mut v, "bn", blk.name, t, poraui.Text { size: t.font_xs, face: ui.FACE_MEDIUM })
+                    poraui.chip(mut v, "bc", "${blk.entities.len()} ents", t, poraui.Chip { color: .Default, variant: .Secondary, size: .Sm })
+                }
+            }
+        }
         if !s.session.doc.sketches.is_empty() {
             poraui.text(mut v, "sk_sec_lbl", "SKETCHES (${s.session.doc.sketches.len()})", t, poraui.Text { size: t.font_xs, muted: true, face: ui.FACE_SEMIBOLD })
             for si in 0..s.session.doc.sketches.len() {
                 let sk = s.session.doc.sketches[si]
                 if q != "" && !std.text.ascii_lower_str(sk.name).contains(q) { continue }
                 v.row("sk_$si", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(6.0, 4.0), style: v.style(ui.Style { bg: .Some(poraui.ink(t.surface)), radius: t.radius }) }) { mut v =>
-                    poraui.text(mut v, "sn", "${sk.name}", t, poraui.Text { size: t.font_xs, face: ui.FACE_MEDIUM })
+                    poraui.text(mut v, "sn", sk.name, t, poraui.Text { size: t.font_xs, face: ui.FACE_MEDIUM })
                     poraui.chip(mut v, "sc", "${sk.entities.len()}e/${sk.constraints.len()}c", t, poraui.Chip { color: .Accent, variant: .Soft, size: .Sm })
                 }
             }
         }
-        poraui.text(mut v, "ft_sec_lbl", "FEATURES (${s.session.doc.features.len()})", t, poraui.Text { size: t.font_xs, muted: true, face: ui.FACE_SEMIBOLD })
-        for fi in 0..s.session.doc.features.len() {
-            let f = s.session.doc.features[fi]
-            if q != "" && !std.text.ascii_lower_str(f.name).contains(q) && !std.text.ascii_lower_str(f.kind.label()).contains(q) { continue }
-            let sel = s.session.selected_feature == .Some(f.id)
-            let row_bg = if sel { t.soft(.Accent, false) } else { t.surface }
-            let row_st = ui.Style { bg: .Some(poraui.ink(row_bg)), radius: t.radius, border: if sel { .Some(poraui.ink(t.accent)) } else { .None }, border_w: if sel { 1.0 } else { 0.0 } }
-            v.row("ft_${f.id}", ui.Box { w: .Fill, pad: ui.Insets.xy(4.0, 2.0), gap: 2.0, align: .Center, style: v.style(row_st) }) { mut v =>
-                poraui.color_swatch(mut v, "sw", rgb_to_picker(f.color), 12.0, t)
-                poraui.button(
-                    mut v,
-                    "sel",
-                    "#${f.id} ${f.name}",
-                    t,
-                    poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, full_width: true, inset: .Some(4.0) },
-                    Msg.SelectFeature { id: f.id },
-                )
-                poraui.button(
-                    mut v,
-                    "eye",
-                    if f.suppressed { "Show" } else { "Hide" },
-                    t,
-                    poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(if f.suppressed { .EyeOff } else { .Eye }), icon_only: true },
-                    Msg.ToggleSuppress { id: f.id },
-                )
-                poraui.button(
-                    mut v,
-                    "del",
-                    "Delete",
-                    t,
-                    poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Trash2), icon_only: true },
-                    Msg.DeleteFeature { id: f.id },
-                )
+        if !s.session.doc.features.is_empty() {
+            poraui.text(mut v, "ft_sec_lbl", "3D FEATURES (${s.session.doc.features.len()})", t, poraui.Text { size: t.font_xs, muted: true, face: ui.FACE_SEMIBOLD })
+            for fi in 0..s.session.doc.features.len() {
+                let f = s.session.doc.features[fi]
+                if q != "" && !std.text.ascii_lower_str(f.name).contains(q) && !std.text.ascii_lower_str(f.kind.label()).contains(q) { continue }
+                let sel = s.session.selected_feature == .Some(f.id)
+                let row_bg = if sel { t.soft(.Accent, false) } else { t.surface }
+                let row_st = ui.Style { bg: .Some(poraui.ink(row_bg)), radius: t.radius, border: if sel { .Some(poraui.ink(t.accent)) } else { .None }, border_w: if sel { 1.0 } else { 0.0 } }
+                v.row("ft_${f.id}", ui.Box { w: .Fill, pad: ui.Insets.xy(4.0, 2.0), gap: 2.0, align: .Center, style: v.style(row_st) }) { mut v =>
+                    poraui.color_swatch(mut v, "sw", rgb_to_picker(f.color), 12.0, t)
+                    poraui.button(
+                        mut v,
+                        "sel",
+                        "#${f.id} ${f.name}",
+                        t,
+                        poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, full_width: true, inset: .Some(4.0) },
+                        Msg.SelectFeature { id: f.id },
+                    )
+                    poraui.button(
+                        mut v,
+                        "eye",
+                        if f.suppressed { "Show" } else { "Hide" },
+                        t,
+                        poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(if f.suppressed { .EyeOff } else { .Eye }), icon_only: true },
+                        Msg.ToggleSuppress { id: f.id },
+                    )
+                    poraui.button(
+                        mut v,
+                        "del",
+                        "Delete",
+                        t,
+                        poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Trash2), icon_only: true },
+                        Msg.DeleteFeature { id: f.id },
+                    )
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_inspector_layers(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
+    v.row("add_lay_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        poraui.input(mut v, "new_lay_in", "New layer name", s.new_layer_name, t, poraui.Input { width: .Fill, size: .Sm }) { move txt => Msg.NewLayerChanged { text: txt } }
+        poraui.button(mut v, "add_lay_btn", "Add", t, tb_btn(.Primary, .Some(.Plus)), Msg.AddLayer)
+    }
+
+    // Active layer color picker card
+    let act_col = if s.session.doc.layer_index(s.session.doc.active_layer) is .Some(ai) {
+        s.session.doc.layers[ai].color
+    } else {
+        cad_kernel.Rgb.new(88, 156, 214)
+    }
+    poraui.card(mut v, "act_lay_card", t, poraui.Card { level: .Default, padding: 8.0, gap: 6.0 }) { mut v =>
+        v.row("al_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+            poraui.text(mut v, "al_t", "Active Layer: ${s.session.doc.active_layer}", t, poraui.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
+            poraui.chip(mut v, "al_cnt", "${s.session.doc.layers.len()} layers", t, poraui.Chip { color: .Accent, variant: .Soft, size: .Sm })
+        }
+        poraui.color_swatch_picker(mut v, "lay_col_pick", material_palette(), rgb_to_picker(act_col), t) { move ev => Msg.SetActiveLayerColor { ev } }
+    }
+
+    v.scroll("layers_scroll", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }) { mut v =>
+        for li in 0..s.session.doc.layers.len() {
+            let lay = s.session.doc.layers[li]
+            let active = lay.name == s.session.doc.active_layer
+            let bg = if active { t.soft(.Accent, false) } else { t.surface }
+            let st = ui.Style { bg: .Some(poraui.ink(bg)), radius: t.radius, border: if active { .Some(poraui.ink(t.accent)) } else { .None }, border_w: if active { 1.0 } else { 0.0 } }
+            v.col("lay_$li", ui.Box { w: .Fill, pad: ui.Insets.all(6.0), gap: 4.0, style: v.style(st) }) { mut v =>
+                v.row("lr1", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                    poraui.color_swatch(mut v, "sw", rgb_to_picker(lay.color), 12.0, t)
+                    poraui.button(
+                        mut v,
+                        "act",
+                        lay.name,
+                        t,
+                        poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, full_width: true, inset: .Some(4.0) },
+                        Msg.ActivateLayer { name: lay.name.clone() },
+                    )
+                    poraui.button(
+                        mut v,
+                        "on",
+                        if lay.on { "On" } else { "Off" },
+                        t,
+                        poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(if lay.on { .Eye } else { .EyeOff }), icon_only: true },
+                        Msg.ToggleLayerOn { idx: li },
+                    )
+                }
+                v.row("lr2", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                    poraui.toggle_button(mut v, "frz", "Frz", lay.frozen, t, mini_toggle(.Ghost), Msg.ToggleLayerFreeze { idx: li })
+                    poraui.toggle_button(mut v, "lck", "Lck", lay.locked, t, mini_toggle(.Ghost), Msg.ToggleLayerLock { idx: li })
+                    poraui.toggle_button(mut v, "plt", "Plot", lay.plot, t, mini_toggle(.Ghost), Msg.ToggleLayerPlot { idx: li })
+                    poraui.button(mut v, "lt", lay.linetype.label(), t, mini_toggle(.Outline), Msg.CycleLayerLinetype { idx: li })
+                    poraui.button(mut v, "lw", "${cad_io.fmt_f64(lay.lineweight_mm)}", t, mini_toggle(.Outline), Msg.CycleLayerWeight { idx: li })
+                }
             }
         }
     }
@@ -644,13 +944,33 @@ priv fn draw_inspector_tree(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme
 
 priv fn draw_inspector_props(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
     v.scroll("props_scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
-        // Selected Feature Card
+        // Selected 2D Draft Entity OR 3D Feature Live Inspector
         poraui.card(mut v, "sel_card", t, poraui.Card { level: .Default, padding: 10.0, gap: 8.0 }) { mut v =>
-            if s.session.selected_feature is .Some(fid) && s.session.doc.feature_index(fid) is .Some(idx) {
-                let f = s.session.doc.features[idx].clone()
+            if s.selected_draft is .Some(did) && s.session.doc.draft_index(did) is .Some(didx) {
+                let ent = s.session.doc.draft_entities[didx]
+                v.row("sel_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    poraui.text(mut v, "sel_name", "#${ent.id} ${ent.name}", t, poraui.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD })
+                    poraui.chip(mut v, "sel_kind", ent.kind.label(), t, poraui.Chip { color: .Accent, variant: .Soft, size: .Sm })
+                }
+                v.row("ren_row", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                    poraui.input(mut v, "ren_in", "Rename entity", s.rename_buf, t, poraui.Input { width: .Fill, size: .Sm }) { move txt => Msg.RenameTextChanged { text: txt } }
+                    poraui.button(mut v, "ren_go", "Set", t, mini_toggle(.Secondary), Msg.ApplyRename)
+                }
+                v.row("ent_meta", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    poraui.button(mut v, "btn_cyc_lay", "Layer: ${ent.layer}", t, mini_toggle(.Outline), Msg.CycleSelectedLayer)
+                    poraui.button(mut v, "btn_cyc_lt", s.session.doc.draft_linetype(ent).label(), t, mini_toggle(.Outline), Msg.CycleSelectedLinetype)
+                }
+                poraui.text(mut v, "col_lbl", "Entity Color Override", t, poraui.Text { size: t.font_xs, muted: true })
+                poraui.color_swatch_picker(mut v, "mat_col", material_palette(), rgb_to_picker(s.session.doc.draft_color(ent)), t) { move ev => Msg.SetSelectedColor { ev } }
+            } else if s.session.selected_feature is .Some(fid) && s.session.doc.feature_index(fid) is .Some(idx) {
+                let f = s.session.doc.features[idx]
                 v.row("sel_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
                     poraui.text(mut v, "sel_name", "#${f.id} ${f.name}", t, poraui.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD })
                     poraui.chip(mut v, "sel_kind", f.kind.label(), t, poraui.Chip { color: .Accent, variant: .Soft, size: .Sm })
+                }
+                v.row("ren_row", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                    poraui.input(mut v, "ren_in", "Rename feature", s.rename_buf, t, poraui.Input { width: .Fill, size: .Sm }) { move txt => Msg.RenameTextChanged { text: txt } }
+                    poraui.button(mut v, "ren_go", "Set", t, mini_toggle(.Secondary), Msg.ApplyRename)
                 }
                 v.row("sel_adj", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                     poraui.button(mut v, "btn_dim_m", "-5 mm", t, tb_btn(.Tertiary, .None), Msg.AdjustSelected { delta: -5.0 })
@@ -659,9 +979,9 @@ priv fn draw_inspector_props(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Them
                     poraui.button(mut v, "btn_dn", "Down", t, tb_btn(.Outline, .None), Msg.MoveFeature { id: f.id, up: false })
                 }
                 poraui.text(mut v, "col_lbl", "Body Material Color", t, poraui.Text { size: t.font_xs, muted: true })
-                poraui.color_swatch_picker(mut v, "mat_col", material_palette(), rgb_to_picker(f.color), t) { move ev => Msg.SetFeatureColor { ev } }
+                poraui.color_swatch_picker(mut v, "mat_col", material_palette(), rgb_to_picker(f.color), t) { move ev => Msg.SetSelectedColor { ev } }
             } else {
-                poraui.text(mut v, "no_sel", "Select a feature in the Tree tab to edit dimensions, order, and color.", t, poraui.Text { size: t.font_xs, muted: true, width: .Fill })
+                poraui.text(mut v, "no_sel", "Select a feature or 2D entity in the Tree tab to edit name, layer, linetype, color, and dimensions.", t, poraui.Text { size: t.font_xs, muted: true, width: .Fill })
             }
         }
 
@@ -674,21 +994,21 @@ priv fn draw_inspector_props(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Them
                 "Plane Z (mm)",
                 s.section_z,
                 t,
-                poraui.Slider { min: -20.0, max: 35.0, step: 1.0, width: 248.0, disabled: !s.section_enabled },
+                poraui.Slider { min: -20.0, max: 35.0, step: 1.0, width: 254.0, disabled: !s.section_enabled },
             ) { val => Msg.SetSectionZ { z: val } }
         }
 
-        // Mass Properties Card
+        // Mass & Drawing Summary Card
         let p = s.session.rebuild.props
         let sz = p.bounds.size()
         poraui.card(mut v, "mass_card", t, poraui.Card { level: .Default, padding: 10.0, gap: 5.0 }) { mut v =>
-            poraui.text(mut v, "m_hdr", "Mass & Geometry", t, poraui.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD })
+            poraui.text(mut v, "m_hdr", "Mass & Drawing Info", t, poraui.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD })
             draw_prop_row(mut v, "m_vol", "Volume", "${cad_io.fmt_f64(p.volume)} ${s.session.doc.units}^3", t)
             draw_prop_row(mut v, "m_area", "Surface Area", "${cad_io.fmt_f64(p.surface_area)} ${s.session.doc.units}^2", t)
             draw_prop_row(mut v, "m_size", "Bounding Size", "${cad_io.fmt_f64(sz.x)} x ${cad_io.fmt_f64(sz.y)} x ${cad_io.fmt_f64(sz.z)}", t)
-            draw_prop_row(mut v, "m_cent", "Centroid", "(${cad_io.fmt_f64(p.centroid.x)}, ${cad_io.fmt_f64(p.centroid.y)}, ${cad_io.fmt_f64(p.centroid.z)})", t)
-            draw_prop_row(mut v, "m_tris", "Mesh", "${p.tri_count} tris / ${p.vert_count} verts", t)
-            draw_prop_row(mut v, "m_bods", "Solid Bodies", "${s.session.rebuild.bodies.len()}", t)
+            draw_prop_row(mut v, "m_tris", "3D Mesh", "${p.tri_count} tris / ${p.vert_count} verts", t)
+            draw_prop_row(mut v, "m_2d", "2D Entities / Blocks", "${s.session.doc.draft_entities.len()} ents / ${s.session.doc.blocks.len()} blks", t)
+            draw_prop_row(mut v, "m_lay", "Active Layer", s.session.doc.active_layer, t)
         }
     }
 }
@@ -726,16 +1046,19 @@ priv fn draw_inspector_params(s: Model, mut v: ui.View<Msg>, t: poraui.theme.The
 }
 
 priv fn draw_inspector(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
-    poraui.surface(mut v, "right_inspector", t, .Secondary, ui.Box { w: .Fixed(296.0), h: .Fill, pad: ui.Insets.all(8.0), gap: 8.0 }) { mut v =>
-        let tab_items: [poraui.Item; 3] = [
+    poraui.surface(mut v, "right_inspector", t, .Secondary, ui.Box { w: .Fixed(302.0), h: .Fill, pad: ui.Insets.all(8.0), gap: 8.0 }) { mut v =>
+        let tab_items: [poraui.Item; 4] = [
             poraui.Item { key: "tree", label: "Tree" },
-            poraui.Item { key: "props", label: "Properties" },
+            poraui.Item { key: "layers", label: "Layers" },
+            poraui.Item { key: "props", label: "Props" },
             poraui.Item { key: "params", label: "Params" },
         ]
-        poraui.tabs(mut v, "insp_tabs", tab_items, s.insp_tab, t, poraui.Tabs { secondary: true, size: .Sm, item_width: 90.0 }) { nav => Msg.InspectorTab { nav } }
+        poraui.tabs(mut v, "insp_tabs", tab_items, s.insp_tab, t, poraui.Tabs { secondary: true, size: .Sm, item_width: 68.0 }) { nav => Msg.InspectorTab { nav } }
         if s.insp_tab == 0 {
             draw_inspector_tree(s, mut v, t)
         } else if s.insp_tab == 1 {
+            draw_inspector_layers(s, mut v, t)
+        } else if s.insp_tab == 2 {
             draw_inspector_props(s, mut v, t)
         } else {
             draw_inspector_params(s, mut v, t)
@@ -745,12 +1068,28 @@ priv fn draw_inspector(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
 
 priv fn draw_status_bar(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
     let st = ui.Style { bg: .Some(poraui.ink(t.surface)) }
-    v.row("statusbar", ui.Box { w: .Fill, h: .Fixed(28.0), pad: ui.Insets.xy(10.0, 0.0), gap: 8.0, align: .Center, style: v.style(st) }) { mut v =>
+    v.row("statusbar", ui.Box { w: .Fill, h: .Fixed(36.0), pad: ui.Insets.xy(8.0, 0.0), gap: 5.0, align: .Center, style: v.style(st) }) { mut v =>
+        // Left: Model / Paper-Space Layout Tabs (matching CADCraft bottom bar)
+        poraui.toggle_button(mut v, "lay_model", "Model", s.layout_tab == 0, t, mini_toggle(.Ghost), Msg.SetLayoutTab { idx: 0 })
+        poraui.toggle_button(mut v, "lay_a1", "A1 Plan", s.layout_tab == 1, t, mini_toggle(.Ghost), Msg.SetLayoutTab { idx: 1 })
+        poraui.toggle_button(mut v, "lay_sheet", "Part Sheet", s.layout_tab == 2, t, mini_toggle(.Ghost), Msg.SetLayoutTab { idx: 2 })
+        poraui.separator(mut v, "sb_sep", .Vertical, t)
         poraui.text(mut v, "status_msg", s.status, t, poraui.Text { size: t.font_xs, muted: true })
         v.spacer("sb_flex", .Fill, .Hug)
-        poraui.chip(mut v, "sb_tris", "${s.session.rebuild.props.tri_count} tris", t, poraui.Chip { color: .Default, variant: .Secondary, size: .Sm })
-        poraui.chip(mut v, "sb_grid", "GRID 5mm", t, poraui.Chip { color: .Accent, variant: .Soft, size: .Sm })
-        poraui.chip(mut v, "sb_wcs", "WCS Z-UP", t, poraui.Chip { color: .Default, variant: .Secondary, size: .Sm })
+        // Right: Precision Drafting Status Bar (GRID, SNAP, ORTHO, POLAR, OSNAP, PAPER/MODEL)
+        poraui.chip(mut v, "sb_space", if s.layout_tab > 0 { "PAPER" } else { "MODEL" }, t, poraui.Chip { color: if s.layout_tab > 0 { .Warning } else { .Accent }, variant: .Soft, size: .Sm })
+        poraui.toggle_button(mut v, "st_grid", "GRID", s.show_grid, t, mini_toggle(.Ghost), Msg.ToggleGrid)
+        poraui.toggle_button(mut v, "st_snap", "SNAP", s.grid_snap, t, mini_toggle(.Ghost), Msg.ToggleSnap)
+        poraui.toggle_button(mut v, "st_ortho", "ORTHO", s.ortho_draft, t, mini_toggle(.Ghost), Msg.ToggleOrthoDraft)
+        poraui.toggle_button(mut v, "st_polar", "POLAR", s.polar_track, t, mini_toggle(.Ghost), Msg.TogglePolar)
+        poraui.button(
+            mut v,
+            "st_osnap",
+            if s.osnap.enabled { "OSNAP:ON" } else { "OSNAP:OFF" },
+            t,
+            mini_toggle(if s.osnap.enabled { .Secondary } else { .Outline }),
+            Msg.OpenModal { which: .OsnapSettings },
+        )
     }
 }
 
@@ -762,11 +1101,11 @@ priv fn draw_modals(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
                 "modal_new",
                 "New CAD Document",
                 t,
-                poraui.Panel { width: 480.0, header_icon: .Some(.FilePlus) },
+                poraui.Panel { width: 520.0, header_icon: .Some(.FilePlus) },
                 Msg.CloseModal,
             ) { mut v =>
                 poraui.field(mut v, "f_name", "Document Name", true, t) { mut v =>
-                    poraui.input(mut v, "in_new_name", "Part name", s.new_name, t, poraui.Input { width: .Fill }) { move txt => Msg.NewNameChanged { text: txt } }
+                    poraui.input(mut v, "in_new_name", "Part or Drawing name", s.new_name, t, poraui.Input { width: .Fill }) { move txt => Msg.NewNameChanged { text: txt } }
                 }
                 poraui.field(mut v, "f_units", "Measurement Units", false, t) { mut v =>
                     let u_items: [poraui.Item; 4] = [
@@ -775,15 +1114,16 @@ priv fn draw_modals(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
                         poraui.Item { key: "m", label: "m" },
                         poraui.Item { key: "in", label: "in" },
                     ]
-                    poraui.tabs(mut v, "in_units", u_items, s.new_units_idx, t, poraui.Tabs { size: .Sm, item_width: 96.0 }) { nav => Msg.NewUnitsTab { nav } }
+                    poraui.tabs(mut v, "in_units", u_items, s.new_units_idx, t, poraui.Tabs { size: .Sm, item_width: 106.0 }) { nav => Msg.NewUnitsTab { nav } }
                 }
                 poraui.field(mut v, "f_tpl", "Starting Template", false, t) { mut v =>
-                    let tpl_items: [poraui.Item; 5] = [
+                    let tpl_items: [poraui.Item; 6] = [
                         poraui.Item { key: "empty", label: "Empty" },
                         poraui.Item { key: "bracket", label: "Bracket" },
+                        poraui.Item { key: "apartment", label: "Apartment" },
                         poraui.Item { key: "flange", label: "Flange" },
-                        poraui.Item { key: "sketch", label: "L-Sketch" },
-                        poraui.Item { key: "gear", label: "Spur Gear" },
+                        poraui.Item { key: "sketch", label: "Sketch" },
+                        poraui.Item { key: "gear", label: "Gear" },
                     ]
                     poraui.tabs(mut v, "in_tpl", tpl_items, s.new_tpl_idx, t, poraui.Tabs { size: .Sm }) { nav => Msg.NewTemplateTab { nav } }
                 }
@@ -802,14 +1142,14 @@ priv fn draw_modals(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
                 poraui.Panel { width: 500.0, header_icon: .Some(.Folder) },
                 Msg.CloseModal,
             ) { mut v =>
-                poraui.text(mut v, "file_hint", "Open .bcad projects or import .stl, .obj, and .dxf geometry; save parametric models as .bcad JSON.", t, poraui.Text { size: t.font_xs, muted: true, width: .Fill })
+                poraui.text(mut v, "file_hint", "Open .bcad projects or import .dxf sketches; save parametric models & 2D drawings as .bcad JSON.", t, poraui.Text { size: t.font_xs, muted: true, width: .Fill })
                 poraui.field(mut v, "f_path", "File Path on Disk", true, t) { mut v =>
                     poraui.input(mut v, "in_file_path", "/path/to/part.bcad", s.file_path, t, poraui.Input { width: .Fill }) { move txt => Msg.FilePathChanged { text: txt } }
                 }
                 v.row("quick_paths", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                     poraui.button(mut v, "qp1", "part.bcad", t, tb_btn(.Tertiary, .None), Msg.QuickFilePath { path: "/tmp/blood_cad_part.bcad" })
-                    poraui.button(mut v, "qp2", "bracket.stl", t, tb_btn(.Tertiary, .None), Msg.QuickFilePath { path: "/tmp/blood_cad_export.stl" })
-                    poraui.button(mut v, "qp3", "sketch.dxf", t, tb_btn(.Tertiary, .None), Msg.QuickFilePath { path: "/tmp/blood_cad_export.dxf" })
+                    poraui.button(mut v, "qp2", "apartment.dxf", t, tb_btn(.Tertiary, .None), Msg.QuickFilePath { path: "/tmp/blood_cad_apartment.dxf" })
+                    poraui.button(mut v, "qp3", "sheet.pdf", t, tb_btn(.Tertiary, .None), Msg.QuickFilePath { path: "/tmp/blood_cad_sheet.pdf" })
                 }
                 v.row("file_actions", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
                     poraui.button(mut v, "file_close", "Close", t, tb_btn(.Outline, .None), Msg.CloseModal)
@@ -824,40 +1164,71 @@ priv fn draw_modals(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
             poraui.modal(
                 mut v,
                 "modal_export",
-                "Export 3D Model / Drawing",
+                "Export 3D Model / Plot PDF Sheet",
                 t,
-                poraui.Panel { width: 540.0, header_icon: .Some(.Download) },
+                poraui.Panel { width: 572.0, header_icon: .Some(.Download) },
                 Msg.CloseModal,
             ) { mut v =>
-                poraui.field(mut v, "ex_fmt_f", "Export Format", false, t) { mut v =>
-                    let fmts: [poraui.Item; 7] = [
+                poraui.field(mut v, "ex_fmt_f", "Export / Plot Format", false, t) { mut v =>
+                    let fmts: [poraui.Item; 8] = [
                         poraui.Item { key: "stl", label: "STL" },
                         poraui.Item { key: "obj", label: "OBJ" },
                         poraui.Item { key: "step", label: "STEP" },
                         poraui.Item { key: "3mf", label: "3MF" },
                         poraui.Item { key: "dxf", label: "DXF" },
                         poraui.Item { key: "svg", label: "SVG" },
+                        poraui.Item { key: "pdf", label: "PDF" },
                         poraui.Item { key: "png", label: "PNG" },
                     ]
-                    poraui.tabs(mut v, "ex_fmt", fmts, s.export_fmt_idx, t, poraui.Tabs { size: .Sm, item_width: 68.0 }) { nav => Msg.ExportFormatTab { nav } }
+                    poraui.tabs(mut v, "ex_fmt", fmts, s.export_fmt_idx, t, poraui.Tabs { size: .Sm, item_width: 64.0 }) { nav => Msg.ExportFormatTab { nav } }
                 }
                 poraui.field(mut v, "ex_path_f", "Destination File Path", true, t) { mut v =>
-                    poraui.input(mut v, "in_ex_path", "/tmp/part.stl", s.export_path, t, poraui.Input { width: .Fill }) { move txt => Msg.ExportPathChanged { text: txt } }
+                    poraui.input(mut v, "in_ex_path", "/tmp/part.pdf", s.export_path, t, poraui.Input { width: .Fill }) { move txt => Msg.ExportPathChanged { text: txt } }
                 }
                 if s.export_fmt_idx == 0 {
                     poraui.switch(mut v, "ex_ascii", "Write ASCII STL (human-readable text instead of binary)", s.export_ascii, t, poraui.Choice { size: .Sm }, Msg.ToggleExportAscii)
-                } else if s.export_fmt_idx == 6 {
+                } else if s.export_fmt_idx == 7 {
                     poraui.switch(mut v, "ex_light", "Render PNG with Light engineering theme", s.export_light, t, poraui.Choice { size: .Sm }, Msg.ToggleExportLight)
                 }
                 poraui.card(mut v, "ex_summary", t, poraui.Card { level: .Secondary, padding: 10.0, gap: 4.0 }) { mut v =>
                     poraui.text(mut v, "ex_sum_h", "Live Export Preview — ${s.session.doc.name}", t, poraui.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD })
-                    draw_prop_row(mut v, "ex_tris", "Triangles / Vertices", "${p.tri_count} tris / ${p.vert_count} verts", t)
+                    draw_prop_row(mut v, "ex_tris", "3D Triangles / 2D Entities", "${p.tri_count} tris / ${s.session.doc.draft_entities.len()} 2D", t)
                     draw_prop_row(mut v, "ex_vol", "Solid Volume", "${cad_io.fmt_f64(p.volume)} ${s.session.doc.units}^3", t)
                     draw_prop_row(mut v, "ex_dim", "Bounding Box", "${cad_io.fmt_f64(sz.x)} x ${cad_io.fmt_f64(sz.y)} x ${cad_io.fmt_f64(sz.z)} ${s.session.doc.units}", t)
                 }
                 v.row("ex_actions", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
                     poraui.button(mut v, "ex_cancel", "Cancel", t, tb_btn(.Outline, .None), Msg.CloseModal)
-                    poraui.button(mut v, "ex_go", "Export Now", t, tb_btn(.Primary, .Some(.Download)), Msg.ConfirmExport)
+                    poraui.button(mut v, "ex_go", if s.export_fmt_idx == 6 { "Plot PDF" } else { "Export Now" }, t, tb_btn(.Primary, .Some(.Download)), Msg.ConfirmExport)
+                }
+            }
+        }
+        .OsnapSettings => {
+            poraui.modal(
+                mut v,
+                "modal_osnap",
+                "Object Snap (OSNAP) Settings",
+                t,
+                poraui.Panel { width: 420.0, header_icon: .Some(.Compass) },
+                Msg.CloseModal,
+            ) { mut v =>
+                poraui.switch(mut v, "os_master", "Object Snap Enabled (F3)", s.osnap.enabled, t, poraui.Choice { size: .Sm }, Msg.ToggleOsnapMaster)
+                poraui.separator(mut v, "os_sep", .Horizontal, t)
+                v.row("os_cols", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
+                    v.col("os_c1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        poraui.checkbox(mut v, "os_end", "Endpoint", s.osnap.endpoint, t, poraui.Choice { size: .Sm }, Msg.ToggleOsnapFlag { flag: 0 })
+                        poraui.checkbox(mut v, "os_mid", "Midpoint", s.osnap.midpoint, t, poraui.Choice { size: .Sm }, Msg.ToggleOsnapFlag { flag: 1 })
+                        poraui.checkbox(mut v, "os_cen", "Center", s.osnap.center, t, poraui.Choice { size: .Sm }, Msg.ToggleOsnapFlag { flag: 2 })
+                        poraui.checkbox(mut v, "os_qua", "Quadrant", s.osnap.quadrant, t, poraui.Choice { size: .Sm }, Msg.ToggleOsnapFlag { flag: 3 })
+                    }
+                    v.col("os_c2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        poraui.checkbox(mut v, "os_int", "Intersection", s.osnap.intersection, t, poraui.Choice { size: .Sm }, Msg.ToggleOsnapFlag { flag: 4 })
+                        poraui.checkbox(mut v, "os_per", "Perpendicular", s.osnap.perpendicular, t, poraui.Choice { size: .Sm }, Msg.ToggleOsnapFlag { flag: 5 })
+                        poraui.checkbox(mut v, "os_tan", "Tangent", s.osnap.tangent, t, poraui.Choice { size: .Sm }, Msg.ToggleOsnapFlag { flag: 6 })
+                        poraui.checkbox(mut v, "os_nea", "Nearest", s.osnap.nearest, t, poraui.Choice { size: .Sm }, Msg.ToggleOsnapFlag { flag: 7 })
+                    }
+                }
+                v.row("os_actions", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+                    poraui.button(mut v, "os_ok", "Done", t, tb_btn(.Primary, .None), Msg.CloseModal)
                 }
             }
         }
@@ -925,24 +1296,38 @@ priv fn apply_boolean(mut s: Model, op: str) {
 
 priv fn switch_sample_tab(mut s: Model, idx: u64) {
     s.doc_tab = idx
+    s.layout_tab = 0
+    s.selected_draft = .None
     if idx == 0 {
         s.session = cad_engine.CadSession.from_doc(cad_kernel.sample_bracket())
         s.doc_path = "mounting_bracket.bcad"
+        s.tool_tab = 1
     } else if idx == 1 {
+        s.session = cad_engine.CadSession.from_doc(cad_kernel.sample_apartment())
+        s.doc_path = "apartment.dxf"
+        s.tool_tab = 0
+        s.insp_tab = 1
+    } else if idx == 2 {
         s.session = cad_engine.CadSession.from_doc(cad_kernel.sample_flange())
         s.doc_path = "pipe_flange.bcad"
-    } else if idx == 2 {
+        s.tool_tab = 1
+    } else if idx == 3 {
         s.session = cad_engine.CadSession.from_doc(cad_kernel.sample_sketch_part())
         s.doc_path = "l_bracket_sketch.bcad"
-    } else if idx == 3 {
+        s.tool_tab = 0
+    } else if idx == 4 {
         s.session = cad_engine.CadSession.from_doc(cad_kernel.sample_gear())
         s.doc_path = "spur_gear_12t.bcad"
+        s.tool_tab = 1
     } else {
         s.session = cad_engine.CadSession.new("Untitled Part")
         s.doc_path = ""
     }
     s.dirty = false
     s.active_preset = .Iso
+    s.zoom_2d = 1.0
+    s.pan_2d_x = 0.0
+    s.pan_2d_y = 0.0
     s.viewport_dirty = true
     s.status = "Switched to '${s.session.doc.name}'"
 }
@@ -987,6 +1372,15 @@ priv fn replace_ext(path: str, new_ext: str) -> str {
     }
 }
 
+priv fn next_lineweight(cur: f64) -> f64 {
+    if cur < 0.16 { 0.18 }
+    else if cur < 0.22 { 0.25 }
+    else if cur < 0.30 { 0.35 }
+    else if cur < 0.45 { 0.50 }
+    else if cur < 0.65 { 0.70 }
+    else { 0.13 }
+}
+
 impl ui.App<Msg> for Model {
     fn draw(s: Model, mut v: ui.View<Msg>) {
         draw_workbench(s, mut v)
@@ -998,6 +1392,13 @@ impl ui.App<Msg> for Model {
             .SwitchDocTab { nav } => {
                 let idx = nav.focus(mut cmds)
                 switch_sample_tab(mut s, idx)
+            }
+            .SetLayoutTab { idx } => {
+                s.layout_tab = idx
+                s.viewport_dirty = true
+                s.status = if idx == 0 { "Switched to Model Space" }
+                    else if idx == 1 { "Switched to Paper Space: A1 Plan (1:50)" }
+                    else { "Switched to Paper Space: Part Sheet (1:1)" }
             }
             .OpenModal { which } => {
                 s.active_modal = which
@@ -1011,9 +1412,10 @@ impl ui.App<Msg> for Model {
             .NewTemplateTab { nav } => { s.new_tpl_idx = nav.focus(mut cmds) }
             .ConfirmNewDoc => {
                 let doc = if s.new_tpl_idx == 1 { cad_kernel.sample_bracket() }
-                    else if s.new_tpl_idx == 2 { cad_kernel.sample_flange() }
-                    else if s.new_tpl_idx == 3 { cad_kernel.sample_sketch_part() }
-                    else if s.new_tpl_idx == 4 { cad_kernel.sample_gear() }
+                    else if s.new_tpl_idx == 2 { cad_kernel.sample_apartment() }
+                    else if s.new_tpl_idx == 3 { cad_kernel.sample_flange() }
+                    else if s.new_tpl_idx == 4 { cad_kernel.sample_sketch_part() }
+                    else if s.new_tpl_idx == 5 { cad_kernel.sample_gear() }
                     else { cad_kernel.CadDocument.new(s.new_name) }
                 if s.new_name.trim() != "" { doc.name = s.new_name.trim() }
                 doc.units = units_label(s.new_units_idx)
@@ -1022,6 +1424,8 @@ impl ui.App<Msg> for Model {
                 s.session = cad_engine.CadSession.from_doc(move doc)
                 s.doc_path = ""
                 s.dirty = false
+                s.layout_tab = 0
+                s.selected_draft = .None
                 s.active_modal = .None
                 s.viewport_dirty = true
                 s.status = "Created '$title' ($units)"
@@ -1066,8 +1470,14 @@ impl ui.App<Msg> for Model {
                     s.orders.push(.ExportFile { path: p.clone(), format_idx: s.export_fmt_idx, ascii: s.export_ascii, light_theme: s.export_light })
                     s.active_modal = .None
                     s.status = "Exporting to $p..."
-                    push_toast(mut s, "Export Queued", "Writing $p", .Success)
+                    push_toast(mut s, if s.export_fmt_idx == 6 { "Plot PDF Queued" } else { "Export Queued" }, "Writing $p", .Success)
                 }
+            }
+            .QuickPlotPdf => {
+                s.active_modal = .Export
+                s.export_fmt_idx = 6
+                s.export_path = replace_ext(s.export_path, ".pdf")
+                s.status = "Plot to PDF ready"
             }
             .OpenCommandPalette => {
                 s.cmd_palette.overlay.show(ui.Id.none(), ui.Id.none(), mut cmds)
@@ -1091,10 +1501,16 @@ impl ui.App<Msg> for Model {
                 }
                 s.toasts = move next
             }
-            .ToolModeTab { nav } => { s.tool_tab = nav.focus(mut cmds) }
+            .ToolModeTab { nav } => {
+                s.tool_tab = nav.focus(mut cmds)
+                s.viewport_dirty = true
+            }
             .ToggleGroupPrim => { s.grp_prim = !s.grp_prim }
             .ToggleGroupSolid => { s.grp_solid = !s.grp_solid }
             .ToggleGroupBool => { s.grp_bool = !s.grp_bool }
+            .ToggleGroupDraw => { s.grp_draw = !s.grp_draw }
+            .ToggleGroupAnnot => { s.grp_annot = !s.grp_annot }
+            .ToggleGroupModify => { s.grp_mod = !s.grp_mod }
             .InspectorTab { nav } => { s.insp_tab = nav.focus(mut cmds) }
             .TreeFilterChanged { text } => { s.tree_filter = text.clone() }
             .AddBox => { run_cmd(mut s, "feature.box", "{\"w\":34,\"d\":24,\"h\":14}") }
@@ -1161,9 +1577,31 @@ impl ui.App<Msg> for Model {
                     run_cmd(mut s, "feature.shell", "{\"target_id\":$tid,\"thickness\":2.5}")
                 } else { s.status = "Add a solid first" }
             }
+            .ExecQuick { line } => {
+                let r = cad_engine.execute_line(mut s.session, line)
+                s.status = r.message
+                if r.ok {
+                    s.dirty = true
+                    if r.feature_id is .Some(id) && s.session.doc.draft_index(id).is_some() {
+                        s.selected_draft = .Some(id)
+                    }
+                    s.viewport_dirty = true
+                }
+            }
             .SelectFeature { id } => {
                 s.session.selected_feature = .Some(id)
+                s.selected_draft = .None
+                if s.session.doc.feature_index(id) is .Some(i) {
+                    s.rename_buf = s.session.doc.features[i].name.clone()
+                }
                 s.status = "Selected feature #$id"
+            }
+            .SelectDraft { id } => {
+                s.selected_draft = .Some(id)
+                if s.session.doc.draft_index(id) is .Some(i) {
+                    s.rename_buf = s.session.doc.draft_entities[i].name.clone()
+                }
+                s.status = "Selected 2D entity #$id"
             }
             .ToggleSuppress { id } => { run_cmd(mut s, "feature.suppress", "{\"id\":$id}") }
             .MoveFeature { id, up } => {
@@ -1171,16 +1609,129 @@ impl ui.App<Msg> for Model {
                 run_cmd(mut s, "feature.reorder", "{\"id\":$id,\"up\":$dir}")
             }
             .DeleteFeature { id } => { run_cmd(mut s, "feature.delete", "{\"id\":$id}") }
+            .DeleteDraft { id } => {
+                s.session.checkpoint()
+                if s.session.doc.remove_draft(id) {
+                    if s.selected_draft == .Some(id) { s.selected_draft = .None }
+                    s.dirty = true
+                    s.viewport_dirty = true
+                    s.status = "Erased 2D entity #$id"
+                }
+            }
             .AdjustSelected { delta } => { adjust_selected_dim(mut s, delta) }
-            .SetFeatureColor { ev } => {
+            .RenameTextChanged { text } => { s.rename_buf = text.clone() }
+            .ApplyRename => {
+                let clean = s.rename_buf.trim()
+                if clean == "" { return }
+                s.session.checkpoint()
+                if s.selected_draft is .Some(did) && s.session.doc.draft_index(did) is .Some(di) {
+                    s.session.doc.draft_entities[di].name = clean.clone()
+                    s.dirty = true
+                    s.status = "Renamed entity #$did -> '$clean'"
+                } else if s.session.selected_feature is .Some(fid) && s.session.doc.feature_index(fid) is .Some(fi) {
+                    s.session.doc.features[fi].name = clean.clone()
+                    s.session.refresh()
+                    s.dirty = true
+                    s.status = "Renamed feature #$fid -> '$clean'"
+                }
+            }
+            .CycleSelectedLayer => {
+                if s.selected_draft is .Some(did) && s.session.doc.draft_index(did) is .Some(di) && !s.session.doc.layers.is_empty() {
+                    let cur = s.session.doc.layer_index(s.session.doc.draft_entities[di].layer) ?? 0
+                    let next = (cur + 1) % s.session.doc.layers.len()
+                    let lname = s.session.doc.layers[next].name.clone()
+                    s.session.checkpoint()
+                    s.session.doc.draft_entities[di].layer = lname.clone()
+                    s.dirty = true
+                    s.viewport_dirty = true
+                    s.status = "Moved #$did to layer '$lname'"
+                }
+            }
+            .CycleSelectedLinetype => {
+                if s.selected_draft is .Some(did) && s.session.doc.draft_index(did) is .Some(di) {
+                    let cur = s.session.doc.draft_linetype(s.session.doc.draft_entities[di])
+                    let next = cur.next()
+                    s.session.checkpoint()
+                    s.session.doc.draft_entities[di].linetype = .Some(next)
+                    s.dirty = true
+                    s.viewport_dirty = true
+                    s.status = "Linetype -> ${next.label()}"
+                }
+            }
+            .SetSelectedColor { ev } => {
                 if ev is .Choose { value, .. } {
-                    if s.session.selected_feature is .Some(fid) {
+                    let rgb = picker_to_rgb(value)
+                    if s.selected_draft is .Some(did) && s.session.doc.draft_index(did) is .Some(di) {
                         s.session.checkpoint()
-                        let _ = s.session.doc.set_feature_color(fid, picker_to_rgb(value))
+                        s.session.doc.draft_entities[di].color = .Some(rgb)
+                        s.dirty = true
+                        s.viewport_dirty = true
+                        s.status = "Updated color on entity #$did"
+                    } else if s.session.selected_feature is .Some(fid) {
+                        s.session.checkpoint()
+                        let _ = s.session.doc.set_feature_color(fid, rgb)
                         s.session.refresh()
                         s.dirty = true
                         s.viewport_dirty = true
                         s.status = "Updated color on feature #$fid"
+                    }
+                }
+            }
+            .NewLayerChanged { text } => { s.new_layer_name = text.clone() }
+            .AddLayer => {
+                let ln = s.new_layer_name.trim()
+                if ln != "" {
+                    run_cmd(mut s, "layer.add", "{\"name\":\"$ln\"}")
+                }
+            }
+            .ActivateLayer { name } => {
+                s.session.doc.active_layer = name.clone()
+                s.status = "Active layer: $name"
+            }
+            .ToggleLayerOn { idx } => {
+                if idx < s.session.doc.layers.len() {
+                    s.session.doc.layers[idx].on = !s.session.doc.layers[idx].on
+                    s.viewport_dirty = true
+                }
+            }
+            .ToggleLayerFreeze { idx } => {
+                if idx < s.session.doc.layers.len() {
+                    s.session.doc.layers[idx].frozen = !s.session.doc.layers[idx].frozen
+                    s.viewport_dirty = true
+                }
+            }
+            .ToggleLayerLock { idx } => {
+                if idx < s.session.doc.layers.len() {
+                    s.session.doc.layers[idx].locked = !s.session.doc.layers[idx].locked
+                }
+            }
+            .ToggleLayerPlot { idx } => {
+                if idx < s.session.doc.layers.len() {
+                    s.session.doc.layers[idx].plot = !s.session.doc.layers[idx].plot
+                }
+            }
+            .CycleLayerLinetype { idx } => {
+                if idx < s.session.doc.layers.len() {
+                    let next = s.session.doc.layers[idx].linetype.next()
+                    s.session.doc.layers[idx].linetype = next
+                    s.viewport_dirty = true
+                    s.status = "Layer '${s.session.doc.layers[idx].name}' linetype -> ${next.label()}"
+                }
+            }
+            .CycleLayerWeight { idx } => {
+                if idx < s.session.doc.layers.len() {
+                    let nw = next_lineweight(s.session.doc.layers[idx].lineweight_mm)
+                    s.session.doc.layers[idx].lineweight_mm = nw
+                    s.status = "Layer '${s.session.doc.layers[idx].name}' lineweight -> ${cad_io.fmt_f64(nw)} mm"
+                }
+            }
+            .SetActiveLayerColor { ev } => {
+                if ev is .Choose { value, .. } {
+                    if s.session.doc.layer_index(s.session.doc.active_layer) is .Some(ai) {
+                        s.session.doc.layers[ai].color = picker_to_rgb(value)
+                        s.dirty = true
+                        s.viewport_dirty = true
+                        s.status = "Updated color for layer '${s.session.doc.active_layer}'"
                     }
                 }
             }
@@ -1226,17 +1777,29 @@ impl ui.App<Msg> for Model {
                 s.status = if s.session.camera.orthographic { "Projection: Orthographic" } else { "Projection: Perspective" }
             }
             .Orbit { dyaw, dpitch } => {
-                s.session.camera.orbit(dyaw, dpitch)
+                if is_2d_draft_view(s) {
+                    s.pan_2d_x += dyaw * 2.0
+                    s.pan_2d_y += dpitch * 2.0
+                } else {
+                    s.session.camera.orbit(dyaw, dpitch)
+                }
                 s.viewport_dirty = true
             }
             .Zoom { factor } => {
-                s.session.camera.zoom(factor)
+                if is_2d_draft_view(s) {
+                    s.zoom_2d = std.f64.clamp(s.zoom_2d / factor, 0.3, 6.0)
+                } else {
+                    s.session.camera.zoom(factor)
+                }
                 s.viewport_dirty = true
             }
             .FitView => {
                 s.session.fit_view()
+                s.zoom_2d = 1.0
+                s.pan_2d_x = 0.0
+                s.pan_2d_y = 0.0
                 s.viewport_dirty = true
-                s.status = "Fitted camera to part extents"
+                s.status = "Zoom Extents (ZE)"
             }
             .ToggleSection => {
                 s.section_enabled = !s.section_enabled
@@ -1253,6 +1816,37 @@ impl ui.App<Msg> for Model {
                 s.viewport_dirty = true
                 s.status = if s.dark { "Switched to Dark CAD theme" } else { "Switched to Light CAD theme" }
             }
+            .ToggleGrid => {
+                s.show_grid = !s.show_grid
+                s.viewport_dirty = true
+                s.status = if s.show_grid { "GRID ON" } else { "GRID OFF" }
+            }
+            .ToggleSnap => {
+                s.grid_snap = !s.grid_snap
+                s.status = if s.grid_snap { "SNAP ON (5mm)" } else { "SNAP OFF" }
+            }
+            .ToggleOrthoDraft => {
+                s.ortho_draft = !s.ortho_draft
+                s.status = if s.ortho_draft { "ORTHO ON (F8)" } else { "ORTHO OFF" }
+            }
+            .TogglePolar => {
+                s.polar_track = !s.polar_track
+                s.status = if s.polar_track { "POLAR TRACKING ON (45 deg)" } else { "POLAR OFF" }
+            }
+            .ToggleOsnapMaster => {
+                s.osnap.enabled = !s.osnap.enabled
+                s.status = if s.osnap.enabled { "OSNAP ON (F3)" } else { "OSNAP OFF" }
+            }
+            .ToggleOsnapFlag { flag } => {
+                if flag == 0 { s.osnap.endpoint = !s.osnap.endpoint }
+                else if flag == 1 { s.osnap.midpoint = !s.osnap.midpoint }
+                else if flag == 2 { s.osnap.center = !s.osnap.center }
+                else if flag == 3 { s.osnap.quadrant = !s.osnap.quadrant }
+                else if flag == 4 { s.osnap.intersection = !s.osnap.intersection }
+                else if flag == 5 { s.osnap.perpendicular = !s.osnap.perpendicular }
+                else if flag == 6 { s.osnap.tangent = !s.osnap.tangent }
+                else { s.osnap.nearest = !s.osnap.nearest }
+            }
             .CommandChanged { text } => { s.command_text = text.clone() }
             .RunCommand => {
                 let raw = s.command_text.trim()
@@ -1264,6 +1858,14 @@ impl ui.App<Msg> for Model {
                         s.viewport_dirty = true
                     }
                     s.command_text = ""
+                }
+            }
+            .RunKeyword { cmd } => {
+                let r = cad_engine.execute_line(mut s.session, cmd)
+                s.status = r.message.clone()
+                if r.ok {
+                    s.dirty = true
+                    s.viewport_dirty = true
                 }
             }
         }

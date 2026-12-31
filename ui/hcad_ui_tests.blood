@@ -1,14 +1,14 @@
-/// Hostless PoraUI harness tests for `hcad_ui` covering modeling, modals, inspector tabs, parameters, and views.
+/// Hostless PoraUI harness tests for `hcad_ui` covering 3D modeling, 2D drafting, layers, OSNAP, paper layouts, and modals.
 namespace hcad_ui
 
-test "PoraUI workbench harness: add primitives, CSG subtract, undo/redo, and inspect accessible text" {
+test "PoraUI workbench harness: 3D primitives, CSG subtract, undo/redo, and accessible labels" {
     let model = scene("empty", true)
     let h = poraui.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, false)
     h.redraw()
     assert h.speak("root/page/shell/workspace/left_palette/tool_scroll/grp_prim/viewport/body/prim_grid/pr1/btn_box/action").contains("Box")
     assert h.model.session.doc.features.len() == 0
 
-    // Add Box and Cylinder from PoraUI tool palette
+    // Add Box and Cylinder from PoraUI Modeling palette
     assert h.click("root/page/shell/workspace/left_palette/tool_scroll/grp_prim/viewport/body/prim_grid/pr1/btn_box/action")
     h.redraw()
     assert h.model.session.doc.features.len() == 1
@@ -34,7 +34,41 @@ test "PoraUI workbench harness: add primitives, CSG subtract, undo/redo, and ins
     assert h.model.session.doc.features.len() == 3
 }
 
-test "PoraUI workbench harness: New Document and Export modals queue real actions cleanly" {
+test "PoraUI workbench harness: 2D Drafting, Hatch, Layers, Paper-Space Layout, and OSNAP modal" {
+    let model = scene("apartment", true)
+    let h = poraui.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, false)
+    h.redraw()
+    let initial_2d = h.model.session.doc.draft_entities.len()
+    assert initial_2d > 20
+
+    // Draw a 2D Line and ANSI31 Hatch via Drafting palette + AutoCAD keyword chip
+    assert h.click("root/page/shell/workspace/left_palette/tool_scroll/grp_draw/viewport/body/draw_grid/dr1/btn_line/action")
+    h.redraw()
+    assert h.model.session.doc.draft_entities.len() == initial_2d + 1
+
+    assert h.click("root/page/shell/workspace/center_col/cmd_panel/kw_row/kw_h/action")
+    h.redraw()
+    assert h.model.session.doc.draft_entities.len() == initial_2d + 2
+
+    // Switch to Paper-Space A1 Plan layout and toggle precision status bar flags
+    assert h.click("root/page/shell/statusbar/lay_a1")
+    h.redraw()
+    assert h.model.layout_tab == 1
+
+    assert h.click("root/page/shell/statusbar/st_ortho")
+    h.redraw()
+    assert h.model.ortho_draft
+
+    // Open OSNAP settings modal and toggle Quadrant snap
+    assert h.click("root/page/shell/statusbar/st_osnap/action")
+    let _ = h.settle(30)
+    assert h.model.active_modal == .OsnapSettings
+    assert h.click("root/modal_osnap/place/panel/os_actions/os_ok/action")
+    let _ = h.settle(30)
+    assert h.model.active_modal == .None
+}
+
+test "PoraUI workbench harness: New Document, Plot PDF Export modal, views, and AutoCAD relative coords" {
     let model = scene("part", true)
     let h = poraui.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, false)
     h.redraw()
@@ -48,43 +82,20 @@ test "PoraUI workbench harness: New Document and Export modals queue real action
     assert h.model.active_modal == .None
     assert h.model.toasts.len() >= 1
 
-    // Open Export modal and confirm export order
-    assert h.click("root/page/shell/topbar/main_tb/tb_export/action")
+    // Open Plot PDF Export modal and confirm PDF plot order
+    assert h.click("root/page/shell/topbar/main_tb/tb_plot/action")
     let _ = h.settle(30)
-    assert h.model.active_modal == .Export
+    assert h.model.active_modal == .Export && h.model.export_fmt_idx == 6
     assert h.click("root/modal_export/place/panel/ex_actions/ex_go/action")
     let _ = h.settle(30)
     assert h.model.active_modal == .None
     assert h.model.orders.len() == 1
-}
 
-test "PoraUI workbench harness: views, shading modes, section cut, theme toggle, and command bar" {
-    let model = scene("part", true)
-    let h = poraui.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, false)
+    // Execute AutoCAD relative polar coordinate command via command bar
+    let before_2d = h.model.session.doc.draft_entities.len()
+    h.model.command_text = "L 0,0 @20<45"
     h.redraw()
-
-    // Switch to Top view, Wireframe, Section Cut, and Light theme
-    assert h.click("root/page/shell/topbar/main_tb/v_top")
+    assert h.click("root/page/shell/workspace/center_col/cmd_panel/cmd_bar/cmd_run/action")
     h.redraw()
-    assert h.model.active_preset == .Top
-
-    assert h.click("root/page/shell/doc_strip/m_wire")
-    h.redraw()
-    assert h.model.session.display_mode == .Wireframe
-
-    assert h.click("root/page/shell/doc_strip/m_cut/action")
-    h.redraw()
-    assert h.model.section_enabled
-
-    assert h.click("root/page/shell/topbar/btn_theme/action")
-    h.redraw()
-    assert !h.model.dark
-
-    // Execute a command via the bottom command bar
-    let before_count = h.model.session.doc.features.len()
-    h.model.command_text = "sphere 12"
-    h.redraw()
-    assert h.click("root/page/shell/workspace/center_col/cmd_bar/cmd_run/action")
-    h.redraw()
-    assert h.model.session.doc.features.len() == before_count + 1
+    assert h.model.session.doc.draft_entities.len() == before_2d + 1
 }

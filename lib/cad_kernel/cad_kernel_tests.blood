@@ -115,4 +115,7 @@ test "Loft, Hole, Spur Gear sample, ParamVar, and feature reordering" {
     assert r.errors.is_empty() && r.props.volume < 10800.0 && r.props.volume > 9000.0
     assert doc.move_feature(f2, true) && doc.features[0].id == f2
     assert doc.move_feature(f1, true) && doc.features[0].id == f1
+
+    let apt = sample_apartment()
+    assert apt.layers.len() == 7 && apt.blocks.len() == 3 && apt.draft_entities.len() > 25 && apt.layouts.len() == 2
 }

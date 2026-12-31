@@ -1,0 +1,421 @@
+/// 2D CAD drafting database: layers, linetypes, hatches, annotations, dimensions, tables, blocks, paper layouts, and modify ops.
+namespace cad_kernel
+
+/// CAD entity linetype pattern.
+@derive(Copy, Eq, std.Json)
+pub enum Linetype {
+    Continuous
+    Dashed
+    Center
+    Hidden
+}
+
+pub fn Linetype.label(lt: Linetype) -> str {
+    match lt {
+        .Continuous => "Continuous"
+        .Dashed => "Dashed"
+        .Center => "Center"
+        .Hidden => "Hidden"
+    }
+}
+
+pub fn Linetype.next(lt: Linetype) -> Linetype {
+    match lt {
+        .Continuous => .Dashed
+        .Dashed => .Center
+        .Center => .Hidden
+        .Hidden => .Continuous
+    }
+}
+
+/// Hatch fill pattern style.
+@derive(Copy, Eq, std.Json)
+pub enum HatchPattern {
+    Ansi31
+    Solid
+    Cross
+    Grid
+}
+
+pub fn HatchPattern.label(hp: HatchPattern) -> str {
+    match hp {
+        .Ansi31 => "ANSI31"
+        .Solid => "Solid"
+        .Cross => "Cross"
+        .Grid => "Grid"
+    }
+}
+
+/// Named CAD drawing layer controlling visibility, freeze, lock, plot, color, linetype, and lineweight.
+@derive(std.Json)
+pub struct CadLayer {
+    pub name: str
+    pub color: Rgb = Rgb { r: 220, g: 228, b: 240 }
+    pub on: bool = true
+    pub frozen: bool = false
+    pub locked: bool = false
+    pub plot: bool = true
+    pub linetype: Linetype = .Continuous
+    pub lineweight_mm: f64 = 0.25
+}
+
+/// Default layer stack for a new CAD document.
+pub fn default_layers() -> Vec<CadLayer> {
+    [
+        CadLayer { name: "0", color: Rgb.new(224, 232, 242), lineweight_mm: 0.25 },
+        CadLayer { name: "WALLS", color: Rgb.new(154, 164, 178), lineweight_mm: 0.50 },
+        CadLayer { name: "WINDOWS", color: Rgb.new(68, 138, 255), lineweight_mm: 0.25 },
+        CadLayer { name: "DOORS", color: Rgb.new(52, 211, 128), lineweight_mm: 0.25 },
+        CadLayer { name: "FURNITURE", color: Rgb.new(118, 132, 152), linetype: .Dashed, lineweight_mm: 0.18 },
+        CadLayer { name: "ANNOT", color: Rgb.new(250, 214, 48), lineweight_mm: 0.25 },
+        CadLayer { name: "DIMS", color: Rgb.new(56, 189, 248), lineweight_mm: 0.18 },
+    ]
+}
+
+/// 2D point tuple for polylines and splines.
+@derive(Copy, std.Json)
+pub struct Pt2 {
+    pub x: f64
+    pub y: f64
+}
+
+pub fn Pt2.new(x: f64, y: f64) -> Pt2 { Pt2 { x, y } }
+
+/// Geometry and annotation payload for a 2D CAD drafting entity.
+@derive(std.Json)
+pub enum DraftKind {
+    Line { x0: f64, y0: f64, x1: f64, y1: f64 }
+    Polyline { pts: Vec<Pt2>, closed: bool }
+    Circle { cx: f64, cy: f64, r: f64 }
+    Arc { cx: f64, cy: f64, r: f64, start_deg: f64, end_deg: f64 }
+    Rect { x: f64, y: f64, w: f64, h: f64 }
+    Polygon { cx: f64, cy: f64, r: f64, sides: u64 }
+    Ellipse { cx: f64, cy: f64, rx: f64, ry: f64 }
+    Spline { pts: Vec<Pt2> }
+    Slot { cx: f64, cy: f64, length: f64, width: f64 }
+    Point { x: f64, y: f64 }
+    Text { x: f64, y: f64, text: str, height: f64 }
+    Hatch { x: f64, y: f64, w: f64, h: f64, pattern: HatchPattern, spacing: f64 }
+    DimLinear { x0: f64, y0: f64, x1: f64, y1: f64, offset: f64, label: str }
+    DimRadius { cx: f64, cy: f64, r: f64, angle_deg: f64, label: str }
+    DimAngular { cx: f64, cy: f64, r: f64, start_deg: f64, end_deg: f64, label: str }
+    Leader { x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, text: str }
+    Table { x: f64, y: f64, col_w: f64, row_h: f64, title: str, headers: Vec<str>, rows: Vec<Vec<str>> }
+    BlockInsert { block_name: str, x: f64, y: f64, scale: f64, rotation_deg: f64 }
+}
+
+/// One 2D drafting entity in the drawing database.
+@derive(std.Json)
+pub struct DraftEntity {
+    pub id: u64
+    pub name: str
+    pub layer: str = "0"
+    pub color: Option<Rgb> = .None
+    pub linetype: Option<Linetype> = .None
+    pub kind: DraftKind
+}
+
+/// Short human-readable type label for a 2D drafting entity.
+pub fn DraftKind.label(kind: DraftKind) -> str {
+    match kind {
+        .Line { .. } => "Line"
+        .Polyline { .. } => "Polyline"
+        .Circle { .. } => "Circle"
+        .Arc { .. } => "Arc"
+        .Rect { .. } => "Rect"
+        .Polygon { .. } => "Polygon"
+        .Ellipse { .. } => "Ellipse"
+        .Spline { .. } => "Spline"
+        .Slot { .. } => "Slot"
+        .Point { .. } => "Point"
+        .Text { .. } => "Text"
+        .Hatch { .. } => "Hatch"
+        .DimLinear { .. } => "DimLinear"
+        .DimRadius { .. } => "DimRadius"
+        .DimAngular { .. } => "DimAngular"
+        .Leader { .. } => "Leader"
+        .Table { .. } => "Table"
+        .BlockInsert { .. } => "BlockInsert"
+    }
+}
+
+/// Reusable named block definition containing child 2D drafting entities in local coordinates.
+@derive(std.Json)
+pub struct BlockDef {
+    pub name: str
+    pub entities: Vec<DraftEntity> = []
+}
+
+/// Paper-space layout sheet definition for plotting to PDF.
+@derive(std.Json)
+pub struct PaperLayout {
+    pub name: str
+    pub sheet_size: str = "A1"
+    pub scale_label: str = "1:50"
+    pub title: str = "ENGINEERING DRAWING"
+    pub drawn_by: str = "Blood CAD"
+}
+
+pub fn default_layouts() -> Vec<PaperLayout> {
+    [
+        PaperLayout { name: "A1 Plan", sheet_size: "A1", scale_label: "1:50", title: "GENERAL ARRANGEMENT" },
+        PaperLayout { name: "Part Sheet", sheet_size: "A3", scale_label: "1:1", title: "COMPONENT DETAIL" },
+    ]
+}
+
+priv fn rot_pt(x: f64, y: f64, cx: f64, cy: f64, rad: f64) -> (f64, f64) {
+    let dx = x - cx
+    let dy = y - cy
+    let c = std.f64.cos(rad)
+    let s = std.f64.sin(rad)
+    (cx + dx * c - dy * s, cy + dx * s + dy * c)
+}
+
+/// Translate a 2D drafting entity by `(dx, dy)`.
+pub fn translate_draft_kind(kind: DraftKind, dx: f64, dy: f64) -> DraftKind {
+    match kind {
+        .Line { x0, y0, x1, y1 } => .Line { x0: x0 + dx, y0: y0 + dy, x1: x1 + dx, y1: y1 + dy }
+        .Polyline { pts, closed } => {
+            let out: Vec<Pt2> = []
+            for p in pts { out.push(Pt2.new(p.x + dx, p.y + dy)) }
+            .Polyline { pts: move out, closed }
+        }
+        .Circle { cx, cy, r } => .Circle { cx: cx + dx, cy: cy + dy, r }
+        .Arc { cx, cy, r, start_deg, end_deg } => .Arc { cx: cx + dx, cy: cy + dy, r, start_deg, end_deg }
+        .Rect { x, y, w, h } => .Rect { x: x + dx, y: y + dy, w, h }
+        .Polygon { cx, cy, r, sides } => .Polygon { cx: cx + dx, cy: cy + dy, r, sides }
+        .Ellipse { cx, cy, rx, ry } => .Ellipse { cx: cx + dx, cy: cy + dy, rx, ry }
+        .Spline { pts } => {
+            let out: Vec<Pt2> = []
+            for p in pts { out.push(Pt2.new(p.x + dx, p.y + dy)) }
+            .Spline { pts: move out }
+        }
+        .Slot { cx, cy, length, width } => .Slot { cx: cx + dx, cy: cy + dy, length, width }
+        .Point { x, y } => .Point { x: x + dx, y: y + dy }
+        .Text { x, y, text, height } => .Text { x: x + dx, y: y + dy, text: text.clone(), height }
+        .Hatch { x, y, w, h, pattern, spacing } => .Hatch { x: x + dx, y: y + dy, w, h, pattern, spacing }
+        .DimLinear { x0, y0, x1, y1, offset, label } => .DimLinear { x0: x0 + dx, y0: y0 + dy, x1: x1 + dx, y1: y1 + dy, offset, label: label.clone() }
+        .DimRadius { cx, cy, r, angle_deg, label } => .DimRadius { cx: cx + dx, cy: cy + dy, r, angle_deg, label: label.clone() }
+        .DimAngular { cx, cy, r, start_deg, end_deg, label } => .DimAngular { cx: cx + dx, cy: cy + dy, r, start_deg, end_deg, label: label.clone() }
+        .Leader { x0, y0, x1, y1, x2, y2, text } => .Leader { x0: x0 + dx, y0: y0 + dy, x1: x1 + dx, y1: y1 + dy, x2: x2 + dx, y2: y2 + dy, text: text.clone() }
+        .Table { x, y, col_w, row_h, title, headers, rows } => .Table { x: x + dx, y: y + dy, col_w, row_h, title: title.clone(), headers: headers.clone(), rows: rows.clone() }
+        .BlockInsert { block_name, x, y, scale, rotation_deg } => .BlockInsert { block_name: block_name.clone(), x: x + dx, y: y + dy, scale, rotation_deg }
+    }
+}
+
+/// Rotate a 2D drafting entity by `deg` degrees around `(cx, cy)`.
+pub fn rotate_draft_kind(kind: DraftKind, cx: f64, cy: f64, deg: f64) -> DraftKind {
+    let rad = cad_math.deg_to_rad(deg)
+    match kind {
+        .Line { x0, y0, x1, y1 } => {
+            let (nx0, ny0) = rot_pt(x0, y0, cx, cy, rad)
+            let (nx1, ny1) = rot_pt(x1, y1, cx, cy, rad)
+            .Line { x0: nx0, y0: ny0, x1: nx1, y1: ny1 }
+        }
+        .Polyline { pts, closed } => {
+            let out: Vec<Pt2> = []
+            for p in pts {
+                let (nx, ny) = rot_pt(p.x, p.y, cx, cy, rad)
+                out.push(Pt2.new(nx, ny))
+            }
+            .Polyline { pts: move out, closed }
+        }
+        .Circle { cx: ox, cy: oy, r } => {
+            let (nx, ny) = rot_pt(ox, oy, cx, cy, rad)
+            .Circle { cx: nx, cy: ny, r }
+        }
+        .Arc { cx: ox, cy: oy, r, start_deg, end_deg } => {
+            let (nx, ny) = rot_pt(ox, oy, cx, cy, rad)
+            .Arc { cx: nx, cy: ny, r, start_deg: start_deg + deg, end_deg: end_deg + deg }
+        }
+        .Rect { x, y, w, h } => {
+            let pts: Vec<Pt2> = [Pt2.new(x, y), Pt2.new(x + w, y), Pt2.new(x + w, y + h), Pt2.new(x, y + h)]
+            let out: Vec<Pt2> = []
+            for p in pts {
+                let (nx, ny) = rot_pt(p.x, p.y, cx, cy, rad)
+                out.push(Pt2.new(nx, ny))
+            }
+            .Polyline { pts: move out, closed: true }
+        }
+        .BlockInsert { block_name, x, y, scale, rotation_deg } => {
+            let (nx, ny) = rot_pt(x, y, cx, cy, rad)
+            .BlockInsert { block_name: block_name.clone(), x: nx, y: ny, scale, rotation_deg: rotation_deg + deg }
+        }
+        other => other.clone()
+    }
+}
+
+/// Scale a 2D drafting entity uniformly about `(cx, cy)`.
+pub fn scale_draft_kind(kind: DraftKind, cx: f64, cy: f64, factor: f64) -> DraftKind {
+    let f = std.f64.max(std.f64.abs(factor), 0.05)
+    match kind {
+        .Line { x0, y0, x1, y1 } => .Line { x0: cx + (x0 - cx) * f, y0: cy + (y0 - cy) * f, x1: cx + (x1 - cx) * f, y1: cy + (y1 - cy) * f }
+        .Circle { cx: ox, cy: oy, r } => .Circle { cx: cx + (ox - cx) * f, cy: cy + (oy - cy) * f, r: r * f }
+        .Arc { cx: ox, cy: oy, r, start_deg, end_deg } => .Arc { cx: cx + (ox - cx) * f, cy: cy + (oy - cy) * f, r: r * f, start_deg, end_deg }
+        .Rect { x, y, w, h } => .Rect { x: cx + (x - cx) * f, y: cy + (y - cy) * f, w: w * f, h: h * f }
+        .Polygon { cx: ox, cy: oy, r, sides } => .Polygon { cx: cx + (ox - cx) * f, cy: cy + (oy - cy) * f, r: r * f, sides }
+        .Ellipse { cx: ox, cy: oy, rx, ry } => .Ellipse { cx: cx + (ox - cx) * f, cy: cy + (oy - cy) * f, rx: rx * f, ry: ry * f }
+        .Slot { cx: ox, cy: oy, length, width } => .Slot { cx: cx + (ox - cx) * f, cy: cy + (oy - cy) * f, length: length * f, width: width * f }
+        .Hatch { x, y, w, h, pattern, spacing } => .Hatch { x: cx + (x - cx) * f, y: cy + (y - cy) * f, w: w * f, h: h * f, pattern, spacing }
+        .BlockInsert { block_name, x, y, scale, rotation_deg } => .BlockInsert { block_name: block_name.clone(), x: cx + (x - cx) * f, y: cy + (y - cy) * f, scale: scale * f, rotation_deg }
+        other => other.clone()
+    }
+}
+
+/// Mirror a 2D drafting entity across vertical line `x = axis_pos` or horizontal line `y = axis_pos`.
+pub fn mirror_draft_kind(kind: DraftKind, vertical: bool, axis_pos: f64) -> DraftKind {
+    match kind {
+        .Line { x0, y0, x1, y1 } => if vertical {
+            .Line { x0: 2.0 * axis_pos - x0, y0, x1: 2.0 * axis_pos - x1, y1 }
+        } else {
+            .Line { x0, y0: 2.0 * axis_pos - y0, x1, y1: 2.0 * axis_pos - y1 }
+        }
+        .Circle { cx, cy, r } => if vertical { .Circle { cx: 2.0 * axis_pos - cx, cy, r } } else { .Circle { cx, cy: 2.0 * axis_pos - cy, r } }
+        .Rect { x, y, w, h } => if vertical { .Rect { x: 2.0 * axis_pos - (x + w), y, w, h } } else { .Rect { x, y: 2.0 * axis_pos - (y + h), w, h } }
+        .Polygon { cx, cy, r, sides } => if vertical { .Polygon { cx: 2.0 * axis_pos - cx, cy, r, sides } } else { .Polygon { cx, cy: 2.0 * axis_pos - cy, r, sides } }
+        .BlockInsert { block_name, x, y, scale, rotation_deg } => if vertical {
+            .BlockInsert { block_name: block_name.clone(), x: 2.0 * axis_pos - x, y, scale, rotation_deg: 180.0 - rotation_deg }
+        } else {
+            .BlockInsert { block_name: block_name.clone(), x, y: 2.0 * axis_pos - y, scale, rotation_deg: -rotation_deg }
+        }
+        other => other.clone()
+    }
+}
+
+/// Offset a 2D drafting entity outward by `dist` (expands circles/rects/polygons/slots, offsets lines perpendicular).
+pub fn offset_draft_kind(kind: DraftKind, dist: f64) -> DraftKind {
+    match kind {
+        .Circle { cx, cy, r } => .Circle { cx, cy, r: std.f64.max(0.5, r + dist) }
+        .Arc { cx, cy, r, start_deg, end_deg } => .Arc { cx, cy, r: std.f64.max(0.5, r + dist), start_deg, end_deg }
+        .Rect { x, y, w, h } => .Rect { x: x - dist, y: y - dist, w: std.f64.max(1.0, w + 2.0 * dist), h: std.f64.max(1.0, h + 2.0 * dist) }
+        .Polygon { cx, cy, r, sides } => .Polygon { cx, cy, r: std.f64.max(0.5, r + dist), sides }
+        .Ellipse { cx, cy, rx, ry } => .Ellipse { cx, cy, rx: std.f64.max(0.5, rx + dist), ry: std.f64.max(0.5, ry + dist) }
+        .Slot { cx, cy, length, width } => .Slot { cx, cy, length: std.f64.max(1.0, length + 2.0 * dist), width: std.f64.max(0.5, width + 2.0 * dist) }
+        .Line { x0, y0, x1, y1 } => {
+            let dx = x1 - x0
+            let dy = y1 - y0
+            let len = std.f64.hypot(dx, dy)
+            if len > 1.0e-6 {
+                let nx = -dy / len * dist
+                let ny = dx / len * dist
+                .Line { x0: x0 + nx, y0: y0 + ny, x1: x1 + nx, y1: y1 + ny }
+            } else {
+                .Line { x0, y0: y0 + dist, x1, y1: y1 + dist }
+            }
+        }
+        other => translate_draft_kind(other, 0.0, dist)
+    }
+}
+
+/// Built-in 2D drafting sample matching CADCraft's signature Apartment Floor Plan (`ui-apartment.png`).
+pub fn sample_apartment() -> CadDocument {
+    let doc = CadDocument.new("Apartment Plan")
+    doc.units = "mm"
+    doc.layers = default_layers()
+    doc.active_layer = "WALLS"
+
+    // Reusable furniture & fixture blocks (coordinates in decimeters: 1 unit = 100mm, 120 x 80 = 12000 x 8000 mm)
+    let sofa = BlockDef {
+        name: "SOFA"
+        entities: [
+            DraftEntity { id: 1, name: "SofaFrame", layer: "FURNITURE", kind: .Rect { x: -12.0, y: -4.0, w: 24.0, h: 8.0 } },
+            DraftEntity { id: 2, name: "SofaBack", layer: "FURNITURE", kind: .Rect { x: -10.5, y: 1.5, w: 21.0, h: 2.0 } },
+        ]
+    }
+    let dining = BlockDef {
+        name: "DINING_SET"
+        entities: [
+            DraftEntity { id: 1, name: "Table", layer: "FURNITURE", kind: .Rect { x: -8.0, y: -5.5, w: 16.0, h: 11.0 } },
+            DraftEntity { id: 2, name: "Chair1", layer: "FURNITURE", kind: .Circle { cx: -4.0, cy: 7.5, r: 1.8 } },
+            DraftEntity { id: 3, name: "Chair2", layer: "FURNITURE", kind: .Circle { cx: 4.0, cy: 7.5, r: 1.8 } },
+            DraftEntity { id: 4, name: "Chair3", layer: "FURNITURE", kind: .Circle { cx: -4.0, cy: -7.5, r: 1.8 } },
+            DraftEntity { id: 5, name: "Chair4", layer: "FURNITURE", kind: .Circle { cx: 4.0, cy: -7.5, r: 1.8 } },
+            DraftEntity { id: 6, name: "Chair5", layer: "FURNITURE", kind: .Circle { cx: -10.2, cy: 0.0, r: 1.8 } },
+            DraftEntity { id: 7, name: "Chair6", layer: "FURNITURE", kind: .Circle { cx: 10.2, cy: 0.0, r: 1.8 } },
+        ]
+    }
+    let bed = BlockDef {
+        name: "BED"
+        entities: [
+            DraftEntity { id: 1, name: "Mattress", layer: "FURNITURE", kind: .Rect { x: -10.0, y: -11.0, w: 20.0, h: 22.0 } },
+            DraftEntity { id: 2, name: "PillowL", layer: "FURNITURE", kind: .Rect { x: -8.5, y: 6.5, w: 7.5, h: 3.5 } },
+            DraftEntity { id: 3, name: "PillowR", layer: "FURNITURE", kind: .Rect { x: 1.0, y: 6.5, w: 7.5, h: 3.5 } },
+        ]
+    }
+    doc.blocks.push(move sofa)
+    doc.blocks.push(move dining)
+    doc.blocks.push(move bed)
+
+    // Exterior hatched walls (overall 120 x 80 -> 12000 x 8000 mm, centered around (-60..60, -40..40))
+    let _ = doc.add_draft("Top Wall", "WALLS", .Hatch { x: -60.0, y: 37.5, w: 120.0, h: 2.5, pattern: .Solid, spacing: 2.0 })
+    let _ = doc.add_draft("Bottom Wall", "WALLS", .Hatch { x: -60.0, y: -40.0, w: 120.0, h: 2.5, pattern: .Solid, spacing: 2.0 })
+    let _ = doc.add_draft("Left Wall", "WALLS", .Hatch { x: -60.0, y: -40.0, w: 2.5, h: 80.0, pattern: .Solid, spacing: 2.0 })
+    let _ = doc.add_draft("Right Wall", "WALLS", .Hatch { x: 57.5, y: -40.0, w: 2.5, h: 80.0, pattern: .Solid, spacing: 2.0 })
+    // Interior partition walls (Living/Dining = 7000mm wide, Bath/Bedroom = 5000mm wide; Bath = 3000mm, Bedroom = 5000mm)
+    let _ = doc.add_draft("Center Partition Upper", "WALLS", .Hatch { x: 9.0, y: -12.0, w: 2.0, h: 50.0, pattern: .Solid, spacing: 2.0 })
+    let _ = doc.add_draft("Center Partition Lower", "WALLS", .Hatch { x: 9.0, y: -40.0, w: 2.0, h: 19.0, pattern: .Solid, spacing: 2.0 })
+    let _ = doc.add_draft("Bath Partition Left", "WALLS", .Hatch { x: 10.0, y: 10.0, w: 18.0, h: 2.0, pattern: .Solid, spacing: 2.0 })
+    let _ = doc.add_draft("Bath Partition Right", "WALLS", .Hatch { x: 37.0, y: 10.0, w: 21.0, h: 2.0, pattern: .Solid, spacing: 2.0 })
+
+    // Blue double-glazed windows on exterior walls
+    let _ = doc.add_draft("West Window", "WINDOWS", .Rect { x: -60.2, y: 4.0, w: 2.9, h: 18.0 })
+    let _ = doc.add_draft("South Window 1", "WINDOWS", .Rect { x: -42.0, y: -40.2, w: 18.0, h: 2.9 })
+    let _ = doc.add_draft("South Window 2", "WINDOWS", .Rect { x: -16.0, y: -40.2, w: 16.0, h: 2.9 })
+    let _ = doc.add_draft("Bedroom Window", "WINDOWS", .Rect { x: 24.0, y: -40.2, w: 18.0, h: 2.9 })
+    let _ = doc.add_draft("Bath Window", "WINDOWS", .Rect { x: 57.3, y: 16.0, w: 2.9, h: 14.0 })
+
+    // Green architectural door swings (90 deg arcs + door leaf lines)
+    let _ = doc.add_draft("Bedroom Door Leaf", "DOORS", .Line { x0: 11.0, y0: -21.0, x1: 20.0, y1: -21.0 })
+    let _ = doc.add_draft("Bedroom Door Swing", "DOORS", .Arc { cx: 11.0, cy: -21.0, r: 9.0, start_deg: 0.0, end_deg: 90.0 })
+    let _ = doc.add_draft("Bath Door Leaf", "DOORS", .Line { x0: 28.0, y0: 10.0, x1: 28.0, y1: 1.5 })
+    let _ = doc.add_draft("Bath Door Swing", "DOORS", .Arc { cx: 28.0, cy: 10.0, r: 8.5, start_deg: 270.0, end_deg: 360.0 })
+
+    // Furniture blocks & bathroom fixtures
+    let _ = doc.add_draft("Living Sofa", "FURNITURE", .BlockInsert { block_name: "SOFA", x: -34.0, y: 27.0, scale: 1.0, rotation_deg: 0.0 })
+    let _ = doc.add_draft("Coffee Table", "FURNITURE", .Circle { cx: -35.0, cy: 9.0, r: 5.0 })
+    let _ = doc.add_draft("Dining Table Set", "FURNITURE", .BlockInsert { block_name: "DINING_SET", x: -12.0, y: -18.0, scale: 1.0, rotation_deg: 0.0 })
+    let _ = doc.add_draft("Master Bed", "FURNITURE", .BlockInsert { block_name: "BED", x: 38.0, y: -22.0, scale: 1.0, rotation_deg: 0.0 })
+    let _ = doc.add_draft("Bathtub", "FURNITURE", .Rect { x: 40.0, y: 15.0, w: 14.0, h: 20.0 })
+    let _ = doc.add_draft("Sink Basin", "FURNITURE", .Circle { cx: 17.5, cy: 31.5, r: 2.6 })
+    let _ = doc.add_draft("WC Unit", "FURNITURE", .Ellipse { cx: 29.0, cy: 29.0, rx: 2.8, ry: 4.0 })
+
+    // Room labels (yellow ANNOT layer)
+    let _ = doc.add_draft("Living Label", "ANNOT", .Text { x: -46.0, y: -2.0, text: "LIVING / DINING", height: 2.2 })
+    let _ = doc.add_draft("Living Area", "ANNOT", .Text { x: -36.0, y: -6.5, text: "34.6 m2", height: 1.5 })
+    let _ = doc.add_draft("Bedroom Label", "ANNOT", .Text { x: 24.0, y: -2.0, text: "BEDROOM", height: 2.2 })
+    let _ = doc.add_draft("Bedroom Area", "ANNOT", .Text { x: 27.0, y: -6.5, text: "16.4 m2", height: 1.5 })
+    let _ = doc.add_draft("Bath Label", "ANNOT", .Text { x: 20.0, y: 21.0, text: "BATH", height: 2.0 })
+    let _ = doc.add_draft("Bath Area", "ANNOT", .Text { x: 20.0, y: 17.0, text: "7.7 m2", height: 1.4 })
+
+    // Architectural Cyan Dimensions + Radius Dim + Yellow Multileader (all cleanly outside walls)
+    let _ = doc.add_draft("Overall Height Dim", "DIMS", .DimLinear { x0: -60.0, y0: -40.0, x1: -60.0, y1: 40.0, offset: 9.0, label: "8000" })
+    let _ = doc.add_draft("Living Width Dim", "DIMS", .DimLinear { x0: -60.0, y0: -40.0, x1: 10.0, y1: -40.0, offset: -8.0, label: "7000" })
+    let _ = doc.add_draft("Bedroom Width Dim", "DIMS", .DimLinear { x0: 10.0, y0: -40.0, x1: 60.0, y1: -40.0, offset: -8.0, label: "5000" })
+    let _ = doc.add_draft("Overall Width Dim", "DIMS", .DimLinear { x0: -60.0, y0: -40.0, x1: 60.0, y1: -40.0, offset: -14.0, label: "12000" })
+    let _ = doc.add_draft("Bath Height Dim", "DIMS", .DimLinear { x0: 60.0, y0: 10.0, x1: 60.0, y1: 40.0, offset: -8.0, label: "3000" })
+    let _ = doc.add_draft("Bedroom Height Dim", "DIMS", .DimLinear { x0: 60.0, y0: -40.0, x1: 60.0, y1: 10.0, offset: -8.0, label: "5000" })
+    let _ = doc.add_draft("Table Radius Dim", "DIMS", .DimRadius { cx: -35.0, cy: 9.0, r: 5.0, angle_deg: 42.0, label: "R500" })
+    let _ = doc.add_draft("Glazing Callout", "ANNOT", .Leader { x0: -10.0, y0: -38.5, x1: -2.0, y1: -61.0, x2: 5.0, y2: -61.0, text: "Double glazing, U = 1.1" })
+
+    // Room Schedule Table
+    let _ = doc.add_draft("Room Schedule", "ANNOT", .Table {
+        x: 73.0
+        y: 38.0
+        col_w: 22.0
+        row_h: 5.5
+        title: "ROOM SCHEDULE"
+        headers: ["Room", "Area"]
+        rows: [
+            ["Living", "34.6 m2"],
+            ["Bedroom", "16.4 m2"],
+            ["Bath", "7.7 m2"],
+            ["Total", "58.7 m2"],
+        ]
+    })
+
+    doc.set_param("plan_width", 12000.0, "mm")
+    doc.set_param("plan_depth", 8000.0, "mm")
+    doc.set_param("wall_thickness", 250.0, "mm")
+    doc.set_param("total_area", 58.7, "m2")
+    doc
+}
