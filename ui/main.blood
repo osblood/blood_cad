@@ -251,6 +251,7 @@ pub fn main() -> u8 {
         defer { std.sys.Signals.close(move watch) ?? () }
 
         let model = Model.new(true)
+        let last_dark = model.dark
         let pending_upload = false
         let prev_img: Option<ui.ImageId> = .None
         ui_debug.run_with_window(
@@ -264,6 +265,10 @@ pub fn main() -> u8 {
             { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); cmds } },
             { mut s, move news =>
                 let changed = process_orders(mut s)
+                let want_theme: Option<ui.tokens.Theme> = if s.dark != last_dark {
+                    last_dark = s.dark
+                    .Some(if s.dark { .Dark } else { .Light })
+                } else { .None }
                 let (target_w, target_h) = compute_vp_size(news.w.to_u32(), news.h.to_u32())
                 if target_w != s.vp_w || target_h != s.vp_h {
                     s.vp_w = target_w
@@ -277,19 +282,15 @@ pub fn main() -> u8 {
                     s.viewport_img = .Some(new_id)
                     prev_img = .Some(new_id)
                     pending_upload = false
-                    return ui_debug.Turn { changed: true, wish: ui_debug.Wish { release } }
+                    return ui_debug.Turn { changed: true, wish: ui_debug.Wish { release, theme: want_theme } }
                 }
-                if s.viewport_dirty && !pending_upload {
+                // Skip CPU rasterization while actively orbiting in 3D (GPU `draw_live_gpu_3d` renders directly at 60+ FPS).
+                if s.viewport_dirty && !pending_upload && !(s.orbiting && s.is_3d_view()) {
                     s.viewport_dirty = false
                     s.ensure_cached_edges()
-                    // Render at half resolution while actively dragging/orbiting (4x fewer pixels -> smooth 60fps),
-                    // then snap to full native resolution on mouse release!
-                    let rw = if s.orbiting { std.num.max(s.vp_w / 2, 160u32) } else { s.vp_w }
-                    let rh = if s.orbiting { std.num.max(s.vp_h / 2, 120u32) } else { s.vp_h }
-                    let fb = s.render_rgba(rw, rh)
+                    let fb = s.render_rgba(s.vp_w, s.vp_h)
                     pending_upload = true
                     changed = true
-                    let want_theme: Option<ui.tokens.Theme> = .Some(if s.dark { .Dark } else { .Light })
                     return ui_debug.Turn {
                         changed
                         wish: ui_debug.Wish {
@@ -297,6 +298,9 @@ pub fn main() -> u8 {
                             theme: want_theme
                         }
                     }
+                }
+                if want_theme.is_some() {
+                    return ui_debug.Turn { changed: true, wish: ui_debug.Wish { theme: want_theme } }
                 }
                 ui_debug.Turn { changed }
             },

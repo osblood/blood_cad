@@ -724,10 +724,75 @@ priv fn draw_tool_palette(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) 
     }
 }
 
+/// True when the viewport is showing interactive 3D solids (eligible for direct GPU canvas orbit).
+pub fn Model.is_3d_view(s: Model) -> bool {
+    s.layout_tab == 0 && !is_2d_draft_view(s)
+}
+
+priv fn draw_live_gpu_3d(s: Model, mut v: ui.View<Msg>) {
+    let w = s.vp_w.to_f32()
+    let h = s.vp_h.to_f32()
+    let bg_c = if s.dark { ui.Color.srgb(28, 33, 40, 1.0) } else { ui.Color.srgb(243, 246, 250, 1.0) }
+    let rtheme: cad_render.RenderTheme = if s.dark { .Dark } else { .Light }
+    let show_sketches: Vec<cad_sketch.Sketch> = if s.tool_tab == 0 || s.session.rebuild.bodies.is_empty() {
+        s.session.doc.sketches.clone()
+    } else { [] }
+    let edges_opt: Option<Vec<(cad_math.Vec3, cad_math.Vec3)>> = if !s.cached_edges.is_empty() {
+        .Some(s.cached_edges.clone())
+    } else { .None }
+    let projected = cad_render.project_scene_for_canvas_cached(
+        s.session.rebuild.bodies,
+        show_sketches,
+        s.session.camera,
+        s.session.display_mode,
+        rtheme,
+        w.to_f64(),
+        h.to_f64(),
+        edges_opt,
+    )
+    let tri_flags: u32 = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA
+    v.canvas_static("vp_live_3d", ui.Size { w, h }) { mut g =>
+        // Solid background quad
+        let p0 = ui.canvas.Pt.new(0.0, 0.0)
+        let p1 = ui.canvas.Pt.new(w, 0.0)
+        let p2 = ui.canvas.Pt.new(w, h)
+        let p3 = ui.canvas.Pt.new(0.0, h)
+        g.tri_solid(p0, p1, p2, bg_c, tri_flags)
+        g.tri_solid(p0, p2, p3, bg_c, tri_flags)
+        // Engineering grid
+        for l in projected.grid {
+            let col = ui.Color.srgb(l.r, l.g, l.b, l.a.to_f32() / 255.0)
+            g.line(ui.canvas.Pt.new(l.x0, l.y0), ui.canvas.Pt.new(l.x1, l.y1), ui.canvas.StrokeStyle { width: l.width, ink: col })
+        }
+        // Shaded 3D triangles (direct GPU Metal/wgpu)
+        for tr in projected.tris {
+            let col = ui.Color.srgb(tr.r, tr.g, tr.b, tr.a.to_f32() / 255.0)
+            g.tri_solid(ui.canvas.Pt.new(tr.x0, tr.y0), ui.canvas.Pt.new(tr.x1, tr.y1), ui.canvas.Pt.new(tr.x2, tr.y2), col, tri_flags)
+        }
+        // Mechanical crease edges
+        for l in projected.edges {
+            let col = ui.Color.srgb(l.r, l.g, l.b, l.a.to_f32() / 255.0)
+            g.line(ui.canvas.Pt.new(l.x0, l.y0), ui.canvas.Pt.new(l.x1, l.y1), ui.canvas.StrokeStyle { width: l.width, ink: col })
+        }
+        // Sketch contours & WCS triad
+        for l in projected.sketch_lines {
+            let col = ui.Color.srgb(l.r, l.g, l.b, l.a.to_f32() / 255.0)
+            g.line(ui.canvas.Pt.new(l.x0, l.y0), ui.canvas.Pt.new(l.x1, l.y1), ui.canvas.StrokeStyle { width: l.width, ink: col })
+        }
+        for l in projected.triad {
+            let col = ui.Color.srgb(l.r, l.g, l.b, l.a.to_f32() / 255.0)
+            g.line(ui.canvas.Pt.new(l.x0, l.y0), ui.canvas.Pt.new(l.x1, l.y1), ui.canvas.StrokeStyle { width: l.width, ink: col })
+        }
+    }
+}
+
 priv fn draw_viewport(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
     v.col("center_col", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
         v.stack("vp_stack", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            if s.viewport_img is .Some(img_id) {
+            if s.orbiting && s.is_3d_view() {
+                // Direct GPU triangle/line rendering during mouse orbit: zero CPU pixel raster, zero texture upload!
+                draw_live_gpu_3d(s, mut v)
+            } else if s.viewport_img is .Some(img_id) {
                 v.image("vp_img", ui.Size { w: s.vp_w.to_f32(), h: s.vp_h.to_f32() }, img_id)
             } else {
                 let bg_c = if s.dark { poraui.core.rgba32(0x1c2128ff) } else { poraui.core.rgba32(0xf3f6faff) }
@@ -1829,6 +1894,7 @@ impl ui.App<Msg> for Model {
                 s.status = if s.session.camera.orthographic { "Projection: Orthographic" } else { "Projection: Perspective" }
             }
             .OrbitStart => {
+                s.ensure_cached_edges()
                 s.orbiting = true
             }
             .Orbit { dyaw, dpitch } => {
@@ -1836,10 +1902,12 @@ impl ui.App<Msg> for Model {
                 if is_2d_draft_view(s) {
                     s.pan_2d_x += dyaw * 2.0
                     s.pan_2d_y += dpitch * 2.0
+                    s.viewport_dirty = true
                 } else {
                     s.session.camera.orbit(dyaw, dpitch)
+                    // 3D orbit renders directly on the GPU via `draw_live_gpu_3d` — no software raster needed until mouse release!
+                    if !s.is_3d_view() { s.viewport_dirty = true }
                 }
-                s.viewport_dirty = true
             }
             .OrbitEnd => {
                 if s.orbiting {

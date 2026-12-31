@@ -693,7 +693,7 @@ pub fn FrameBuffer.to_png(fb: FrameBuffer) -> Vec<u8> fails { image.Error } {
     image.png_encode(image.Image { w: fb.width, h: fb.height, pixels: fb.pixels.clone() })?
 }
 
-/// Project the 3D scene into depth-sorted triangles and lines for fallback GPU `ui.canvas.Ctx` rendering.
+/// Project the 3D scene into depth-sorted triangles and lines for direct GPU `ui.canvas.Ctx` rendering.
 pub fn project_scene_for_canvas(
     bodies: Vec<cad_kernel.PartBody>,
     sketches: Vec<cad_sketch.Sketch>,
@@ -702,6 +702,20 @@ pub fn project_scene_for_canvas(
     theme: RenderTheme,
     width: f64,
     height: f64,
+) -> CanvasScene {
+    project_scene_for_canvas_cached(bodies, sketches, cam, mode, theme, width, height, .None)
+}
+
+/// Fast GPU-canvas projection using precomputed crease edges (zero edge extraction during interactive 3D orbit).
+pub fn project_scene_for_canvas_cached(
+    bodies: Vec<cad_kernel.PartBody>,
+    sketches: Vec<cad_sketch.Sketch>,
+    cam: Camera,
+    mode: DisplayMode,
+    theme: RenderTheme,
+    width: f64,
+    height: f64,
+    precomputed_edges: Option<Vec<(cad_math.Vec3, cad_math.Vec3)>>,
 ) -> CanvasScene {
     let scene = CanvasScene {}
     let wf = std.f64.max(width, 16.0)
@@ -750,7 +764,7 @@ pub fn project_scene_for_canvas(
                 })
             }
         }
-        if mode == .Wireframe || mode == .ShadedEdges || mode == .XRay || mode == .Gooch {
+        if precomputed_edges.is_none() && (mode == .Wireframe || mode == .ShadedEdges || mode == .XRay || mode == .Gooch) {
             let f_edges = extract_feature_edges(body.mesh, if mode == .Wireframe { 0.96 } else { 0.78 })
             let (lr, lg, lb, la) = if mode == .Wireframe {
                 if theme == .Dark { (92u8, 206u8, 250u8, 235u8) } else { (24u8, 96u8, 186u8, 235u8) }
@@ -763,6 +777,20 @@ pub fn project_scene_for_canvas(
                         r: lr, g: lg, b: lb, a: la, width: 1.2,
                     })
                 }
+            }
+        }
+    }
+    if precomputed_edges is .Some(f_edges) && (mode == .Wireframe || mode == .ShadedEdges || mode == .XRay || mode == .Gooch) {
+        let (lr, lg, lb, la) = if mode == .Wireframe {
+            if theme == .Dark { (92u8, 206u8, 250u8, 235u8) } else { (24u8, 96u8, 186u8, 235u8) }
+        } else { (er, eg, eb, 185u8) }
+        for (ea, eb_pt) in f_edges {
+            if project_point(vp, ea, wf, hf) is .Some(pa) && project_point(vp, eb_pt, wf, hf) is .Some(pb) {
+                scene.edges.push(CanvasLine {
+                    x0: pa.x.to_f32(), y0: pa.y.to_f32(),
+                    x1: pb.x.to_f32(), y1: pb.y.to_f32(),
+                    r: lr, g: lg, b: lb, a: la, width: 1.2,
+                })
             }
         }
     }
