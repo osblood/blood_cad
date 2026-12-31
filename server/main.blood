@@ -53,7 +53,7 @@ priv layer RpcHandler: rpcbin.Handler needs { Workspace, std.sys.Clock, std.sys.
 
 /// Listen on `server.path` (`rpc_bin.sock`) until SIGTERM/SIGINT, then remove the socket cleanly.
 priv fn listen_with(server: rpcbin.Server, state: std.sync.Mutex<WorkspaceState>, watch: std.sys.SignalWatcher) -> u8
-    needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    needs { std.os.Libc, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
 {
     let bus = rpcbin.Bus.new()
     defer rpcbin.Bus.close(move bus)
@@ -65,7 +65,7 @@ priv fn listen_with(server: rpcbin.Server, state: std.sync.Mutex<WorkspaceState>
 }
 
 priv fn serve_as(service_name: str, about_info: command_line.About) -> u8
-    needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    needs { std.os.Libc, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
 {
     // Open stop signals before any task fork so SIGTERM/SIGINT always clean up rpc_bin.sock.
     let watch = rpcbin.stop_signals() catch { e => {
@@ -90,7 +90,7 @@ priv fn serve_as(service_name: str, about_info: command_line.About) -> u8
 
 /// Main entry point for headless `hcad`: standard Hero service commands, `--server`, and CLI subcommands.
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
         let about_info = about(provide { Inside } { carried() })
         // Standard Hero service commands (--start, --stop, --status, --logs, --health, --meta, --version, --help).

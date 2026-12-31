@@ -358,7 +358,7 @@ pub fn Model.ensure_cached_edges(mut s: Model) {
         return
     }
     if s.cached_edges_tris != tris || s.cached_edges_wire != is_wire || std.f64.abs(s.cached_edges_sig - sig) > 1e-6 || s.cached_edges.is_empty() {
-        s.cached_edges = cad_render.extract_all_edges(s.session.rebuild.bodies.clone(), s.session.display_mode)
+        s.cached_edges = cad_render.extract_all_edges(s.session.rebuild.bodies, s.session.display_mode)
         s.cached_edges_tris = tris
         s.cached_edges_wire = is_wire
         s.cached_edges_sig = sig

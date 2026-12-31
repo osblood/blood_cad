@@ -268,7 +268,7 @@ priv fn capture_headless(args: Vec<str>) -> u8 needs { ui.WindowHost, std.sys.Fs
 
 /// Entry point for the desktop CAD window supporting headless `--snap`, `--debug`, and standard Hero flags.
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks } {
+    provide { std.os.Libc, std.sys.Host, ui.WindowHost, std.tasks.PoolTasks } {
         let args = std.os.args()
         if wants_capture(args) {
             return capture_headless(args)
