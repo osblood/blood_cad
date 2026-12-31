@@ -76,6 +76,19 @@ pub fn write_focus_dock_request_to(dock_dir: str, app_name: str) -> str needs { 
     ""
 }
 
+/// Write the focus dock request and quit cleanly if it succeeds; otherwise keep the window open with a warning toast.
+pub fn complete_dock_back(mut s: Model, dock_dir: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock } {
+    if !std.mem.replace(mut s.dock_back_pending, false) { return }
+    let err = write_focus_dock_request_to(dock_dir, "Blood CAD")
+    if err.is_empty() {
+        s.should_quit = true
+        cmds.quit()
+    } else {
+        s.should_quit = false
+        push_toast(mut s, "Dock Request", err, .Warning)
+    }
+}
+
 /// Process queued Open / Save / Export orders on the host filesystem cleanly outside pure `ui.App.on`.
 priv fn process_orders(mut s: Model) -> bool needs { std.sys.Fs } {
     if s.orders.is_empty() { return false }
@@ -296,18 +309,9 @@ pub fn main() -> u8 {
             watch,
             mut model,
             { s, mut v => ui.App.draw(s, mut v) },
-            { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); cmds } },
+            { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); complete_dock_back(mut s, dock_dir, mut cmds); cmds } },
             { mut s, move news =>
                 let changed = process_orders(mut s)
-                if std.mem.replace(mut s.dock_back_pending, false) {
-                    let err = write_focus_dock_request_to(dock_dir, "Blood CAD")
-                    if err.is_empty() {
-                        push_toast(mut s, "Blood OS", "Returned focus to Blood Navigator", .Success)
-                    } else {
-                        push_toast(mut s, "Dock Request", err, .Warning)
-                    }
-                    changed = true
-                }
                 if shade.turn(s.dark) is .Some(_) { let more = ui.Cmds.new<Msg>(); ui.App.on(mut s, Msg.ToggleTheme, mut more); changed = true }
                 let want_theme: Option<ui.tokens.Theme> = if s.dark != last_dark {
                     last_dark = s.dark
