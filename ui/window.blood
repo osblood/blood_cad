@@ -152,6 +152,7 @@ pub enum Msg {
     ToggleSection
     SetSectionZ { z: f32 }
     ToggleTheme
+    DockBack
     // Precision status bar & OSNAP toggles
     ToggleGrid
     ToggleSnap
@@ -222,6 +223,8 @@ pub struct Model {
     pub next_toast: u64 = 1
     // Pending host I/O orders processed in main.blood
     pub orders: Vec<FileOrder> = []
+    pub dock_enabled: bool = false
+    pub dock_back_pending: bool = false
     // GPU-uploaded viewport image handle, interactive orbit LOD, and cached crease edges
     pub viewport_img: Option<ui.ImageId> = .None
     pub viewport_dirty: bool = true
@@ -553,6 +556,16 @@ priv fn draw_toolbar(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
             poraui.button(mut v, "v_fit", "Fit", t, tb_btn(.Ghost, .Some(.Maximize2)), Msg.FitView)
         }
         v.spacer("tb_flex", .Fill, .Hug)
+        if s.dock_enabled {
+            poraui.button(
+                mut v,
+                "dock_back",
+                "Back to Blood OS",
+                t,
+                tb_btn(.Secondary, .Some(.ArrowLeft)),
+                Msg.DockBack,
+            )
+        }
         poraui.button(
             mut v,
             "btn_theme",
@@ -1900,6 +1913,9 @@ impl ui.App<Msg> for Model {
                 s.theme = make_theme(s.dark)
                 s.viewport_dirty = true
                 s.status = if s.dark { "Switched to Dark CAD theme" } else { "Switched to Light CAD theme" }
+            }
+            .DockBack => {
+                s.dock_back_pending = true
             }
             .ToggleGrid => {
                 s.show_grid = !s.show_grid

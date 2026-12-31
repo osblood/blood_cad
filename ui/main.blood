@@ -47,6 +47,35 @@ priv fn write_order_bytes(path: str, bytes: Vec<u8>) -> Option<str> needs { std.
     .None
 }
 
+@derive(std.Json)
+priv struct FocusDockReq {
+    kind: str
+    service: str
+    happ: str
+    hero: str
+    file: str
+}
+
+/// Write an atomic focus dock request to `dock_dir` so Blood Navigator returns to focus.
+pub fn write_focus_dock_request_to(dock_dir: str, app_name: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let dir = dock_dir.trim()
+    if dir.is_empty() { return "" }
+    std.sys.Fs.make_dir_all(dir) catch {
+        std.sys.IoError { kind, .. } => return "Cannot create dock dir: $kind"
+    }
+    let stamp = std.sys.Clock.wall().ns
+    let tmp_path = std.path.join(dir, "dock_${stamp}.tmp")
+    let final_path = std.path.join(dir, "dock_${stamp}.json")
+    let payload = std.json.encode(FocusDockReq { kind: "focus", service: app_name.clone(), happ: "", hero: "local", file: "" })
+    std.sys.Fs.write_atomic(tmp_path, std.bytes.of_str(payload)) catch {
+        std.sys.IoError { kind, .. } => return "Cannot write dock request: $kind"
+    }
+    std.sys.Fs.rename(tmp_path, final_path) catch {
+        std.sys.IoError { kind, .. } => return "Cannot finalize dock request: $kind"
+    }
+    ""
+}
+
 /// Process queued Open / Save / Export orders on the host filesystem cleanly outside pure `ui.App.on`.
 priv fn process_orders(mut s: Model) -> bool needs { std.sys.Fs } {
     if s.orders.is_empty() { return false }
@@ -254,6 +283,8 @@ pub fn main() -> u8 {
         let shade = command_line.Shade.of(std.os.args())
         let start_dark = shade.dark
         let model = Model.new(start_dark)
+        let dock_dir = (std.sys.Env.var("HERO_NAV_DOCK_DIR") ?? "").trim()
+        model.dock_enabled = !dock_dir.is_empty()
         let last_dark = model.dark
         let pending_upload = false
         let prev_img: Option<ui.ImageId> = .None
@@ -268,6 +299,15 @@ pub fn main() -> u8 {
             { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); cmds } },
             { mut s, move news =>
                 let changed = process_orders(mut s)
+                if std.mem.replace(mut s.dock_back_pending, false) {
+                    let err = write_focus_dock_request_to(dock_dir, "Blood CAD")
+                    if err.is_empty() {
+                        push_toast(mut s, "Blood OS", "Returned focus to Blood Navigator", .Success)
+                    } else {
+                        push_toast(mut s, "Dock Request", err, .Warning)
+                    }
+                    changed = true
+                }
                 if shade.turn(s.dark) is .Some(_) { let more = ui.Cmds.new<Msg>(); ui.App.on(mut s, Msg.ToggleTheme, mut more); changed = true }
                 let want_theme: Option<ui.tokens.Theme> = if s.dark != last_dark {
                     last_dark = s.dark
