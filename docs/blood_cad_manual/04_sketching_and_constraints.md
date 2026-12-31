@@ -2,6 +2,7 @@
 
 Blood CAD provides both a full AutoCAD-style **2D Drafting** environment (layers, hatches, blocks, dimensions, schedule tables, precision snaps, and Paper-Space sheets) and a **2D Parametric Sketcher** (`lib/cad_sketch`) with an iterative geometric constraint solver for driving 3D solid features.
 
+<!-- mdbooklet:image width="100%" align="center" caption="Figure 5: 2D Architectural Drafting showing the Apartment Plan, Hatched Walls, Room Schedule, Dimensions, and Layer Manager" -->
 ![2D Architectural Drafting showing the Apartment Plan, Hatched Walls, Room Schedule, Dimensions, and Layer Manager](img/apartment_light.png)
 
 ## 2D Drafting Palette
@@ -51,6 +52,7 @@ Switch between **Model** space and formatted **Paper-Space** sheets from the bot
 - **Model**: Full interactive 2D drafting or 3D solid modeling canvas.
 - **A1 Plan (1:50)** / **Part Sheet (1:1)**: Renders the drawing onto a framed white engineering sheet with dashed print margins and a structured title block (`PART`, `SHEET`, `UNITS`, `SCALE`), ready for one-click **Plot PDF** (`⌘P`).
 
+<!-- mdbooklet:image width="100%" align="center" caption="Figure 6: Paper-Space A1 Plan Layout (1:50) with Sheet Border, Dashed Print Margins, and Engineering Title Block" -->
 ![Paper-Space A1 Plan Layout (1:50) with Sheet Border and Engineering Title Block](img/layout_light.png)
 
 ## Parametric Sketcher & Constraint Solver (`lib/cad_sketch`)
@@ -65,7 +67,7 @@ Switch between **Model** space and formatted **Paper-Space** sheets from the bot
 | `Coincident { p0, p1 }` | Drives distance between `p0` and `p1` to zero | 2 |
 | `Horizontal` / `Vertical` | Equalizes `y` or `x` coordinates of two points | 1 |
 | `PointX` / `PointY` | Drives a single coordinate to a target value | 1 |
-| `Distance { p0, p1, value }` | Drives Euclidean distance `|p1 - p0|` to `value` | 1 |
+| `Distance { p0, p1, value }` | Drives Euclidean distance `dist(p0, p1)` to `value` | 1 |
 | `Parallel` / `Perpendicular` | Drives segment cross or dot product to zero | 1 |
 | `EqualLength` | Equalizes Euclidean lengths of two segments | 1 |
 | `Radius { entity_id, value }` | Sets circle or arc radius to `value` | 1 |

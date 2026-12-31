@@ -9,7 +9,7 @@ Blood CAD validates its geometry kernel, file codecs, command engine, OSchema RP
 | `make libs` | Mirrors shared packages from `../blood_lib` and `../poraui` | Prepares `lib/` before any `blood` command |
 | `make run` | `make install`, restarts `hcad`, launches `hcad_ui` | Full local dev loop for backend + desktop UI |
 | `make ui` / `make ui-run` | `build_window.py hcad_ui.main target/hcad_ui` | Build or launch the native GPU desktop window |
-| `make test-libs` | `blood test --guard` across all `lib.own` libraries | Runs all 24 geometry, sketch, CSG, render, I/O, and engine unit tests |
+| `make test-libs` | `blood test --guard` across all `lib.own` libraries | Runs all geometry, sketch, CSG, render, I/O, and engine unit tests |
 | `make test-server` | `make gen && blood test --guard server` | Runs OSchema RPC and headless CLI tests for `hcad` |
 | `make test-app` | `make ui && blood test --guard ui` | Runs all hostless PoraUI harness tests in `ui/hcad_ui_tests.blood` |
 | `make snap` | Captures 9 Light + 10 Dark `1280x820` PNGs in `target/snaps/` | Headless GPU visual regression snapshots with header/dimension checks |

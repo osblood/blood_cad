@@ -2,6 +2,7 @@
 
 Blood CAD exposes the same modeling and export capabilities across the desktop **Export / Plot PDF** modal, the searchable **Command Palette** (`⌘K`), the interactive command bar, and the headless `hcad` CLI.
 
+<!-- mdbooklet:image width="100%" align="center" caption="Figure 9: Export 3D Model and Plot PDF Sheet Modal with Live Triangle, Volume, and Bounding-Box Preview" -->
 ![Export 3D Model and Plot PDF Sheet Modal with Live Mass and Bounding-Box Preview](img/export_modal_light.png)
 
 ## Exporting & Plotting from the Desktop Workbench

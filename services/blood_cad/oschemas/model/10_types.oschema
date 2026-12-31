@@ -220,6 +220,11 @@ RunCommandReq = {
   command:     str
 }
 
+RunBatchReq = {
+  document_id: str
+  commands:    [str] # ordered sequence of CAD/AutoCAD command lines to execute
+}
+
 CommandResult = {
   ok:          bool
   message:     str

@@ -3,8 +3,9 @@
 service ExportService {
   version:     "0.1.0"
   description: "Export parametric CAD solids/sketches to STL, OBJ, STEP, DXF, SVG, or .bcad and render headless 3D PNGs."
+  auth:        enforced
 
-  export_file(request: ExportFileReq) -> ExportFileResult  error: Failed
-  export_text(request: ExportTextReq) -> str               error: Failed @readonly
-  render_png(request: RenderImageReq) -> RenderImageResult error: Failed
+  export_file(request: ExportFileReq) -> ExportFileResult  error: Failed @auth("cad.export")
+  export_text(request: ExportTextReq) -> str               error: Failed @auth("cad.export") @readonly
+  render_png(request: RenderImageReq) -> RenderImageResult error: Failed @auth("cad.export")
 }

@@ -3,31 +3,33 @@
 service ModelService {
   version:     "0.1.0"
   description: "Build and edit parametric 2D sketches and 3D solid models."
+  auth:        enforced
 
-  add_box(request: AddBox)                       -> FeatureResult     error: Failed
-  add_cylinder(request: AddCylinder)             -> FeatureResult     error: Failed
-  add_sphere(request: AddSphere)                 -> FeatureResult     error: Failed
-  add_cone(request: AddCone)                     -> FeatureResult     error: Failed
-  add_torus(request: AddTorus)                   -> FeatureResult     error: Failed
-  add_chamfer_box(request: AddChamferBox)        -> FeatureResult     error: Failed
-  sketch_rect(request: SketchRect)               -> FeatureResult     error: Failed
-  sketch_circle(request: SketchCircle)           -> FeatureResult     error: Failed
-  sketch_polygon(request: SketchPolygon)         -> FeatureResult     error: Failed
-  sketch_slot(request: SketchSlot)               -> FeatureResult     error: Failed
-  sketch_solve(request: SketchSolveReq)          -> SketchSolveResult error: Failed
-  extrude(request: ExtrudeReq)                   -> FeatureResult     error: Failed
-  revolve(request: RevolveReq)                   -> FeatureResult     error: Failed
-  loft(request: LoftReq)                         -> FeatureResult     error: Failed
-  add_hole(request: HoleReq)                     -> FeatureResult     error: Failed
-  param_set(request: ParamSetReq)                -> FeatureResult     error: Failed
-  boolean_op(request: BooleanReq)                -> FeatureResult     error: Failed
-  transform(request: TransformReq)               -> FeatureResult     error: Failed
-  mirror(request: MirrorReq)                     -> FeatureResult     error: Failed
-  linear_pattern(request: LinearPatternReq)      -> FeatureResult     error: Failed
-  circular_pattern(request: CircularPatternReq)  -> FeatureResult     error: Failed
-  shell(request: ShellReq)                       -> FeatureResult     error: Failed
-  feature_suppress(request: FeatureTarget)       -> FeatureResult     error: Failed
-  feature_delete(request: FeatureTarget)         -> bool              error: Failed
-  run_command(request: RunCommandReq)            -> CommandResult     error: Failed
-  list_commands()                                -> [CommandMeta]     error: Failed @readonly
+  add_box(request: AddBox)                       -> FeatureResult     error: Failed @auth("cad.model")
+  add_cylinder(request: AddCylinder)             -> FeatureResult     error: Failed @auth("cad.model")
+  add_sphere(request: AddSphere)                 -> FeatureResult     error: Failed @auth("cad.model")
+  add_cone(request: AddCone)                     -> FeatureResult     error: Failed @auth("cad.model")
+  add_torus(request: AddTorus)                   -> FeatureResult     error: Failed @auth("cad.model")
+  add_chamfer_box(request: AddChamferBox)        -> FeatureResult     error: Failed @auth("cad.model")
+  sketch_rect(request: SketchRect)               -> FeatureResult     error: Failed @auth("cad.model")
+  sketch_circle(request: SketchCircle)           -> FeatureResult     error: Failed @auth("cad.model")
+  sketch_polygon(request: SketchPolygon)         -> FeatureResult     error: Failed @auth("cad.model")
+  sketch_slot(request: SketchSlot)               -> FeatureResult     error: Failed @auth("cad.model")
+  sketch_solve(request: SketchSolveReq)          -> SketchSolveResult error: Failed @auth("cad.model")
+  extrude(request: ExtrudeReq)                   -> FeatureResult     error: Failed @auth("cad.model")
+  revolve(request: RevolveReq)                   -> FeatureResult     error: Failed @auth("cad.model")
+  loft(request: LoftReq)                         -> FeatureResult     error: Failed @auth("cad.model")
+  add_hole(request: HoleReq)                     -> FeatureResult     error: Failed @auth("cad.model")
+  param_set(request: ParamSetReq)                -> FeatureResult     error: Failed @auth("cad.model")
+  boolean_op(request: BooleanReq)                -> FeatureResult     error: Failed @auth("cad.model")
+  transform(request: TransformReq)               -> FeatureResult     error: Failed @auth("cad.model")
+  mirror(request: MirrorReq)                     -> FeatureResult     error: Failed @auth("cad.model")
+  linear_pattern(request: LinearPatternReq)      -> FeatureResult     error: Failed @auth("cad.model")
+  circular_pattern(request: CircularPatternReq)  -> FeatureResult     error: Failed @auth("cad.model")
+  shell(request: ShellReq)                       -> FeatureResult     error: Failed @auth("cad.model")
+  feature_suppress(request: FeatureTarget)       -> FeatureResult     error: Failed @auth("cad.model")
+  feature_delete(request: FeatureTarget)         -> bool              error: Failed @auth("cad.model")
+  run_command(request: RunCommandReq)            -> CommandResult     error: Failed @auth("cad.model")
+  run_batch(request: RunBatchReq)                -> [CommandResult]   error: Failed @auth("cad.model")
+  list_commands()                                -> [CommandMeta]     error: Failed @auth("cad.model") @readonly
 }

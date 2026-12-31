@@ -2,6 +2,7 @@
 
 `lib/cad_kernel` evaluates an ordered parametric feature tree (`CadDocument.features`) into watertight 3D triangle meshes (`PartBody`) and exact mass properties (`MassProps`). Switch the left palette to **Modeling** to create and combine 3D solids interactively.
 
+<!-- mdbooklet:image width="100%" align="center" caption="Figure 7: Parametric Pipe Flange showing 6x Circular Bolt Pattern and Parametric Variables" -->
 ![Parametric Pipe Flange showing 6x Circular Bolt Pattern and Parametric Variables](img/flange_light.png)
 
 ## 3D Primitives & Solid Features
@@ -38,6 +39,7 @@ When a boolean or modifying feature consumes an upstream feature ID, the upstrea
 - **Props Tab**: Rename the selected feature, adjust its primary dimension by `-5 mm` / `+5 mm`, reorder it `Up`/`Down` in the feature tree, assign a material color swatch, and inspect exact **Mass & Drawing Info** (Volume via divergence theorem, Surface Area, Bounding Size, and Triangle/Vertex counts).
 - **Params Tab**: View and add named parametric variables (`flange_radius`, `bore_radius`, `teeth`, `pitch_diameter`, etc.) and inspect the live Undo/Redo session history stack.
 
+<!-- mdbooklet:image width="100%" align="center" caption="Figure 8: Parametric 12-Tooth Spur Gear showing Parametric Variables and Session History" -->
 ![Parametric 12-Tooth Spur Gear showing Parametric Variables and Session History](img/gear_light.png)
 
 ## Display Modes, View Presets, Section Cut & Orbit

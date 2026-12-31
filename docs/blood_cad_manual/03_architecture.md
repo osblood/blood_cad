@@ -2,19 +2,24 @@
 
 Blood CAD follows the standard Hero Blood workspace layout: all reusable CAD functionality lives in self-contained libraries under `lib/`, while `server/` builds the headless `hcad` binary and `ui/` builds the native GPU `hcad_ui` desktop workbench.
 
-## Package Dependency Graph
+## Package Dependency Architecture
 
-Each library depends only on lower layers, keeping the mathematical and solid-modeling kernel independent of UI and operating-system capabilities:
+Each library depends only on lower layers, keeping the mathematical and solid-modeling kernel completely independent of UI and operating-system capabilities:
 
-```text
-server (hcad: headless OSchema binary RPC daemon + CLI — zero GUI/GPU deps)
-ui     (hcad_ui: native GPU PoraUI desktop workbench + headless capture + ui_debug)
- └── cad_engine  (CadSession, JSON command registry, AutoCAD-style command interpreter)
-      ├── cad_io      (STL, OBJ, STEP AP214, 3MF, DXF, SVG, PDF, .bcad JSON codecs)
-      ├── cad_render  (Orbit Camera, z-buffered RGBA8 rasterizer, 2D drafting & Paper-Space)
-      ├── cad_kernel  (Feature Tree, Primitives, Extrude/Revolve/Loft, BSP CSG, Layers, History)
-      ├── cad_sketch  (2D Sketch entities, 12 geometric constraints, iterative solver)
-      └── cad_math    (Vec2/Vec3/Quat/Mat4, Aabb3, Plane, Ray, TriMesh, MassProps)
+```mindmap
+# Blood CAD Workspace
+- Binaries
+  - server (hcad: headless RPC daemon + CLI)
+  - ui (hcad_ui: native GPU PoraUI workbench)
+- Core Engine (lib/cad_engine)
+  - CadSession & 57-command JSON registry
+  - AutoCAD-style command-line interpreter
+- Domain Libraries
+  - lib/cad_io (STL, OBJ, STEP, 3MF, DXF, SVG, PDF, .bcad)
+  - lib/cad_render (Orbit camera, RGBA8 rasterizer, 2D & Paper-Space)
+  - lib/cad_kernel (Feature tree, Primitives, Extrude/Revolve/Loft, BSP CSG, Layers)
+  - lib/cad_sketch (2D entities, 12 geometric constraints, iterative solver)
+  - lib/cad_math (Vec2/Vec3/Quat/Mat4, Aabb3, Plane, Ray, TriMesh, MassProps)
 ```
 
 Shared Hero packages (`rpcbin`, `command_line`, `ui_debug_api`, `ui_debug`, `poraui_core`, `poraui_theme`, `poraui`, `poraui_scene`, `poraui_capture`) are mirrored into `lib/` at build time by `lib.mk`. Libraries owned by `blood_cad` are listed in `lib.own` and tracked directly in Git.
@@ -65,6 +70,7 @@ Blood CAD defaults to a crisp Light engineering theme and lets you switch betwee
 
 The chosen appearance is saved atomically to `$PATH_VAR/studio_theme.txt` (defaulting to `~/hero/var/studio_theme.txt` when `PATH_VAR` is unset) containing either `light` or `dark`. On startup, `hcad_ui` reads this preference so your appearance persists across sessions and shares the same setting with other Hero Studio apps.
 
+<!-- mdbooklet:image width="100%" align="center" caption="Figure 4: Blood CAD Dark Appearance showing the Mounting Bracket in Dark Mode" -->
 ![Blood CAD Dark Appearance showing the Mounting Bracket in Dark Mode](img/part_dark.png)
 
 ## Viewport Rendering Pipeline & Performance

@@ -3,13 +3,14 @@
 service DocumentService {
   version:     "0.1.0"
   description: "Create, open, inspect, save, close, undo/redo, and measure parametric CAD documents."
+  auth:        enforced
 
-  document_create(request: DocumentCreate) -> DocumentInfo    error: Failed
-  document_open(request: DocumentOpen)     -> DocumentInfo    error: Failed
-  document_list()                          -> [DocumentInfo]  error: Failed @readonly
-  document_info(document_id: str)          -> DocumentDetails error: Failed @readonly
-  document_save(request: DocumentSave)     -> str             error: Failed
-  document_close(request: DocumentClose)   -> bool            error: Failed
-  document_undo(request: DocumentUndo)     -> DocumentInfo    error: Failed
-  document_measure(document_id: str)       -> MassProperties  error: Failed @readonly
+  document_create(request: DocumentCreate) -> DocumentInfo    error: Failed @auth("cad.document")
+  document_open(request: DocumentOpen)     -> DocumentInfo    error: Failed @auth("cad.document")
+  document_list()                          -> [DocumentInfo]  error: Failed @auth("cad.document") @readonly
+  document_info(document_id: str)          -> DocumentDetails error: Failed @auth("cad.document") @readonly
+  document_save(request: DocumentSave)     -> str             error: Failed @auth("cad.document")
+  document_close(request: DocumentClose)   -> bool            error: Failed @auth("cad.document")
+  document_undo(request: DocumentUndo)     -> DocumentInfo    error: Failed @auth("cad.document")
+  document_measure(document_id: str)       -> MassProperties  error: Failed @auth("cad.document") @readonly
 }

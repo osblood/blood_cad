@@ -222,6 +222,23 @@ pub layer ModelApi.Live: ModelApi needs { cad_server.Workspace, rpcbin.Caller } 
         }
     }
 
+    fn run_batch(request: RunBatchReq) -> std.Vec<CommandResult> fails { rpcbin.Fault } {
+        cad_server.require_caller()?
+        let out: std.Vec<CommandResult> = []
+        for cmd in request.commands {
+            let .Some((reply, _)) = cad_server.Workspace.run_line(request.document_id, cmd) else {
+                fail fail_model(.NotOpen, "document '${request.document_id}' is not open")
+            }
+            out.push(CommandResult {
+                ok: reply.ok
+                message: reply.message
+                feature_id: reply.feature_id
+                data_json: reply.data_json
+            })
+        }
+        out
+    }
+
     fn list_commands() -> std.Vec<CommandMeta> fails { rpcbin.Fault } {
         cad_server.require_caller()?
         let out: std.Vec<CommandMeta> = []
