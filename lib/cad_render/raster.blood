@@ -278,40 +278,89 @@ priv fn raster_tri(
     let max_y = std.f64.min((h - 1).to_f64(), std.f64.ceil(std.f64.max(p0.y, std.f64.max(p1.y, p2.y)))).to_i64()
     if min_x > max_x || min_y > max_y { return }
 
+    let dx0 = p2.y - p1.y
+    let dy0 = p1.x - p2.x
+    let dx1 = p0.y - p2.y
+    let dy1 = p2.x - p0.x
+    let dx2 = p1.y - p0.y
+    let dy2 = p0.x - p1.x
+
+    let dw0_dx = dx0 * inv_area
+    let dw1_dx = dx1 * inv_area
+    let dw2_dx = dx2 * inv_area
+    let dw0_dy = dy0 * inv_area
+    let dw1_dy = dy1 * inv_area
+    let dw2_dy = dy2 * inv_area
+
+    let start_x = min_x.to_f64() + 0.5
+    let start_y = min_y.to_f64() + 0.5
+    let row_w0 = edge_fn(p1.x, p1.y, p2.x, p2.y, start_x, start_y) * inv_area
+    let row_w1 = edge_fn(p2.x, p2.y, p0.x, p0.y, start_x, start_y) * inv_area
+    let row_w2 = edge_fn(p0.x, p0.y, p1.x, p1.y, start_x, start_y) * inv_area
+
+    let opaque = alpha >= 0.999
+    let inv_alpha = 1.0 - alpha
+    let r_a = r.to_f64() * alpha
+    let g_a = g.to_f64() * alpha
+    let b_a = b.to_f64() * alpha
+    let wu = w.to_u64()
+
     let y = min_y
     while y <= max_y {
-        let py = y.to_f64() + 0.5
+        let w0 = row_w0
+        let w1 = row_w1
+        let w2 = row_w2
+        let row_off = y.to_u64() * wu
         let x = min_x
         while x <= max_x {
-            let px = x.to_f64() + 0.5
-            let w0 = edge_fn(p1.x, p1.y, p2.x, p2.y, px, py) * inv_area
-            let w1 = edge_fn(p2.x, p2.y, p0.x, p0.y, px, py) * inv_area
-            let w2 = edge_fn(p0.x, p0.y, p1.x, p1.y, px, py) * inv_area
             if w0 >= -1.0e-5 && w1 >= -1.0e-5 && w2 >= -1.0e-5 {
                 let z = w0 * p0.z + w1 * p1.z + w2 * p2.z
-                let p_idx = y.to_u64() * w.to_u64() + x.to_u64()
+                let p_idx = row_off + x.to_u64()
                 if z < zbuf[p_idx] {
                     if write_z { zbuf[p_idx] = z }
-                    put_pixel_blend(mut pixels, w, h, x, y, r, g, b, alpha)
+                    let idx = p_idx * 4
+                    if opaque {
+                        pixels[idx] = r
+                        pixels[idx + 1] = g
+                        pixels[idx + 2] = b
+                        pixels[idx + 3] = 255u8
+                    } else {
+                        pixels[idx] = clamp_u8(r_a + pixels[idx].to_f64() * inv_alpha)
+                        pixels[idx + 1] = clamp_u8(g_a + pixels[idx + 1].to_f64() * inv_alpha)
+                        pixels[idx + 2] = clamp_u8(b_a + pixels[idx + 2].to_f64() * inv_alpha)
+                        pixels[idx + 3] = 255u8
+                    }
                 }
             }
+            w0 += dw0_dx
+            w1 += dw1_dx
+            w2 += dw2_dx
             x += 1
         }
+        row_w0 += dw0_dy
+        row_w1 += dw1_dy
+        row_w2 += dw2_dy
         y += 1
     }
 }
 
-priv fn quant_key(v: cad_math.Vec3) -> str {
-    let x = std.f64.round(v.x * 20.0).to_i64()
-    let y = std.f64.round(v.y * 20.0).to_i64()
-    let z = std.f64.round(v.z * 20.0).to_i64()
-    "$x,$y,$z"
+priv fn pack_coord(v: f64) -> u64 {
+    let q = std.f64.round(v * 20.0).to_i64() + 524288i64
+    std.num.clamp(q, 0i64, 1048575i64).to_u64()
 }
 
-priv fn edge_key(a: cad_math.Vec3, b: cad_math.Vec3) -> str {
-    let ka = quant_key(a)
-    let kb = quant_key(b)
-    if std.text.cmp(ka, kb) == Ordering.Less { "$ka|$kb" } else { "$kb|$ka" }
+priv fn pack_pt(v: cad_math.Vec3) -> u64 {
+    (pack_coord(v.x) << 40) | (pack_coord(v.y) << 20) | pack_coord(v.z)
+}
+
+priv fn edge_hash_key(a: cad_math.Vec3, b: cad_math.Vec3) -> u64 {
+    let ka = pack_pt(a)
+    let kb = pack_pt(b)
+    let (lo, hi) = if ka < kb { (ka, kb) } else { (kb, ka) }
+    // Mix two 60-bit vertex keys into one 64-bit key using overflow-free bit shifts & XORs.
+    let rot = (hi << 31) | (hi >> 33)
+    let h = lo ^ rot ^ (hi << 13) ^ (hi >> 17)
+    h ^ (h >> 29)
 }
 
 priv struct FeatureEdge {
@@ -323,15 +372,15 @@ priv struct FeatureEdge {
 }
 
 /// Extract true mechanical crease / silhouette edges (`cos_limit` controls smoothness), skipping flat coplanar diagonals.
-priv fn extract_feature_edges(mesh: cad_math.TriMesh, cos_limit: f64) -> Vec<(cad_math.Vec3, cad_math.Vec3)> {
+pub fn extract_feature_edges(mesh: cad_math.TriMesh, cos_limit: f64) -> Vec<(cad_math.Vec3, cad_math.Vec3)> {
     let edges: Vec<FeatureEdge> = []
-    let lookup = Map.new<str, u64>()
+    let lookup = Map.new<u64, u64>()
     for ti in 0..mesh.tris.len() {
         let tri = mesh.tri_at(ti)
         let pairs: [(cad_math.Vec3, cad_math.Vec3); 3] = [(tri.a, tri.b), (tri.b, tri.c), (tri.c, tri.a)]
         for (p0, p1) in pairs {
             if p0.dist(p1) <= 1.0e-4 { continue }
-            let k = edge_key(p0, p1)
+            let k = edge_hash_key(p0, p1)
             if lookup.lookup(k) is .Some(idx) {
                 let d = edges[idx].n0.dot(tri.normal)
                 edges[idx].shared = true
@@ -339,7 +388,7 @@ priv fn extract_feature_edges(mesh: cad_math.TriMesh, cos_limit: f64) -> Vec<(ca
             } else {
                 let idx = edges.len()
                 edges.push(FeatureEdge { a: p0, b: p1, n0: tri.normal, shared: false, sharp: true })
-                lookup.insert(move k, idx)
+                lookup.insert(k, idx)
             }
         }
     }
@@ -354,6 +403,18 @@ priv fn extract_feature_edges(mesh: cad_math.TriMesh, cos_limit: f64) -> Vec<(ca
     if out.is_empty() {
         for e in edges {
             if e.sharp { out.push((e.a, e.b)) }
+        }
+    }
+    out
+}
+
+/// Extract crease edges for all solid bodies once so interactive camera orbit skips re-extracting edges per frame.
+pub fn extract_all_edges(bodies: Vec<cad_kernel.PartBody>, mode: DisplayMode) -> Vec<(cad_math.Vec3, cad_math.Vec3)> {
+    let out: Vec<(cad_math.Vec3, cad_math.Vec3)> = []
+    let cos_limit = if mode == .Wireframe { 0.96 } else { 0.78 }
+    for body in bodies {
+        for e in extract_feature_edges(body.mesh, cos_limit) {
+            out.push(e)
         }
     }
     out
@@ -445,6 +506,21 @@ pub fn render_viewport_opts(
     height: u32,
     opts: RenderOptions,
 ) -> FrameBuffer {
+    render_viewport_cached(bodies, sketches, cam, mode, theme, width, height, opts, .None)
+}
+
+/// Fast interactive viewport renderer that accepts pre-extracted crease edges so camera orbit avoids edge extraction.
+pub fn render_viewport_cached(
+    bodies: Vec<cad_kernel.PartBody>,
+    sketches: Vec<cad_sketch.Sketch>,
+    cam: Camera,
+    mode: DisplayMode,
+    theme: RenderTheme,
+    width: u32,
+    height: u32,
+    opts: RenderOptions,
+    precomputed_edges: Option<Vec<(cad_math.Vec3, cad_math.Vec3)>>,
+) -> FrameBuffer {
     let w = std.num.max(width, 16)
     let h = std.num.max(height, 16)
     let count = w.to_u64() * h.to_u64()
@@ -530,7 +606,7 @@ pub fn render_viewport_opts(
                 raster_tri(mut pixels, mut zbuf, w, h, s0, s1, s2, sr, sg, sb, alpha, write_z)
             }
         }
-        if mode == .Wireframe || mode == .ShadedEdges || mode == .XRay || mode == .Gooch {
+        if precomputed_edges.is_none() && (mode == .Wireframe || mode == .ShadedEdges || mode == .XRay || mode == .Gooch) {
             let f_edges = extract_feature_edges(body.mesh, if mode == .Wireframe { 0.96 } else { 0.78 })
             let (lr, lg, lb, la, dt): (u8, u8, u8, f64, bool) = if mode == .Wireframe {
                 if theme == .Dark { (92u8, 206u8, 250u8, 0.95, false) } else { (24u8, 96u8, 186u8, 0.95, false) }
@@ -540,6 +616,17 @@ pub fn render_viewport_opts(
                 if project_point(vp, ea, wf, hf) is .Some(pa) && project_point(vp, eb_pt, wf, hf) is .Some(pb) {
                     draw_line_2d(mut pixels, mut zbuf, w, h, pa, pb, lr, lg, lb, la, dt, 0.0006)
                 }
+            }
+        }
+    }
+    if precomputed_edges is .Some(f_edges) && (mode == .Wireframe || mode == .ShadedEdges || mode == .XRay || mode == .Gooch) {
+        let (lr, lg, lb, la, dt): (u8, u8, u8, f64, bool) = if mode == .Wireframe {
+            if theme == .Dark { (92u8, 206u8, 250u8, 0.95, false) } else { (24u8, 96u8, 186u8, 0.95, false) }
+        } else { (er, eg, eb, 0.85, true) }
+        for (ea, eb_pt) in f_edges {
+            if opts.section_z is .Some(sz) && (ea.z > sz && eb_pt.z > sz) { continue }
+            if project_point(vp, ea, wf, hf) is .Some(pa) && project_point(vp, eb_pt, wf, hf) is .Some(pb) {
+                draw_line_2d(mut pixels, mut zbuf, w, h, pa, pb, lr, lg, lb, la, dt, 0.0006)
             }
         }
     }

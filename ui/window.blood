@@ -144,7 +144,9 @@ pub enum Msg {
     SetPreset { preset: cad_render.ViewPreset }
     SetDisplay { mode: cad_render.DisplayMode }
     ToggleOrtho
+    OrbitStart
     Orbit { dyaw: f64, dpitch: f64 }
+    OrbitEnd
     Zoom { factor: f64 }
     FitView
     ToggleSection
@@ -220,9 +222,13 @@ pub struct Model {
     pub next_toast: u64 = 1
     // Pending host I/O orders processed in main.blood
     pub orders: Vec<FileOrder> = []
-    // GPU-uploaded viewport image handle & size
+    // GPU-uploaded viewport image handle, interactive orbit LOD, and cached crease edges
     pub viewport_img: Option<ui.ImageId> = .None
     pub viewport_dirty: bool = true
+    pub orbiting: bool = false
+    pub cached_edges: Vec<(cad_math.Vec3, cad_math.Vec3)> = []
+    pub cached_edges_tris: u64 = 0
+    pub cached_edges_wire: bool = false
     pub vp_w: u32 = 748
     pub vp_h: u32 = 624
 }
@@ -333,6 +339,17 @@ pub fn Model.new(dark: bool) -> Model {
     }
 }
 
+/// Refresh cached crease edges only when triangle count or wireframe mode changes (never during orbit).
+pub fn Model.ensure_cached_edges(mut s: Model) {
+    let tris = s.session.rebuild.props.tri_count
+    let is_wire = s.session.display_mode == .Wireframe
+    if s.cached_edges_tris != tris || s.cached_edges_wire != is_wire || (tris > 0 && s.cached_edges.is_empty()) {
+        s.cached_edges = cad_render.extract_all_edges(s.session.rebuild.bodies.clone(), s.session.display_mode)
+        s.cached_edges_tris = tris
+        s.cached_edges_wire = is_wire
+    }
+}
+
 /// Render the active Model-Space (3D solid or 2D drafting) or Paper-Space Layout into an RGBA8 buffer.
 pub fn Model.render_rgba(s: Model, width: u32, height: u32) -> cad_render.FrameBuffer {
     let rtheme: cad_render.RenderTheme = if s.dark { .Dark } else { .Light }
@@ -367,7 +384,10 @@ pub fn Model.render_rgba(s: Model, width: u32, height: u32) -> cad_render.FrameB
     } else {
         []
     }
-    cad_render.render_viewport_opts(
+    let edges_opt: Option<Vec<(cad_math.Vec3, cad_math.Vec3)>> = if !s.cached_edges.is_empty() {
+        .Some(s.cached_edges.clone())
+    } else { .None }
+    cad_render.render_viewport_cached(
         s.session.rebuild.bodies,
         show_sketches,
         s.session.camera,
@@ -376,6 +396,7 @@ pub fn Model.render_rgba(s: Model, width: u32, height: u32) -> cad_render.FrameB
         width,
         height,
         opts,
+        edges_opt,
     )
 }
 
@@ -716,9 +737,19 @@ priv fn draw_viewport(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
             }
             v.row("vp_interact", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.on_drag { ev =>
-                    if ev.kind == .Move && (std.f32.abs(ev.dx) > 0.2 || std.f32.abs(ev.dy) > 0.2) {
-                        .Some(Msg.Orbit { dyaw: (ev.dx * 0.45).to_f64(), dpitch: (ev.dy * 0.35).to_f64() })
-                    } else { .None }
+                    match ev.kind {
+                        .Start => .Some(Msg.OrbitStart)
+                        .Move => if std.f32.abs(ev.dx) > 0.2 || std.f32.abs(ev.dy) > 0.2 {
+                            .Some(Msg.Orbit { dyaw: (ev.dx * 0.45).to_f64(), dpitch: (ev.dy * 0.35).to_f64() })
+                        } else { .None }
+                        .End | .Cancel => .Some(Msg.OrbitEnd)
+                    }
+                }
+                v.on_input { move ev =>
+                    match ev.kind {
+                        .Wheel { dy, .. } => if dy < 0.0 { .Send(Msg.Zoom { factor: 0.90 }) } else if dy > 0.0 { .Send(Msg.Zoom { factor: 1.11 }) } else { .Pass }
+                        _ => .Pass
+                    }
                 }
             }
             // Top-left PoraUI viewport HUD chips
@@ -1797,7 +1828,11 @@ impl ui.App<Msg> for Model {
                 s.viewport_dirty = true
                 s.status = if s.session.camera.orthographic { "Projection: Orthographic" } else { "Projection: Perspective" }
             }
+            .OrbitStart => {
+                s.orbiting = true
+            }
             .Orbit { dyaw, dpitch } => {
+                s.orbiting = true
                 if is_2d_draft_view(s) {
                     s.pan_2d_x += dyaw * 2.0
                     s.pan_2d_y += dpitch * 2.0
@@ -1805,6 +1840,12 @@ impl ui.App<Msg> for Model {
                     s.session.camera.orbit(dyaw, dpitch)
                 }
                 s.viewport_dirty = true
+            }
+            .OrbitEnd => {
+                if s.orbiting {
+                    s.orbiting = false
+                    s.viewport_dirty = true
+                }
             }
             .Zoom { factor } => {
                 if is_2d_draft_view(s) {

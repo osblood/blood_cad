@@ -281,7 +281,12 @@ pub fn main() -> u8 {
                 }
                 if s.viewport_dirty && !pending_upload {
                     s.viewport_dirty = false
-                    let fb = s.render_rgba(s.vp_w, s.vp_h)
+                    s.ensure_cached_edges()
+                    // Render at half resolution while actively dragging/orbiting (4x fewer pixels -> smooth 60fps),
+                    // then snap to full native resolution on mouse release!
+                    let rw = if s.orbiting { std.num.max(s.vp_w / 2, 160u32) } else { s.vp_w }
+                    let rh = if s.orbiting { std.num.max(s.vp_h / 2, 120u32) } else { s.vp_h }
+                    let fb = s.render_rgba(rw, rh)
                     pending_upload = true
                     changed = true
                     let want_theme: Option<ui.tokens.Theme> = .Some(if s.dark { .Dark } else { .Light })
