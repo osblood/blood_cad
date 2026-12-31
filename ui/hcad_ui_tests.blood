@@ -99,3 +99,18 @@ test "PoraUI workbench harness: New Document, Plot PDF Export modal, views, and 
     h.redraw()
     assert h.model.session.doc.draft_entities.len() == before_2d + 1
 }
+
+test "desktop menu bar opens File popover and launches New Document modal" {
+    let model = scene("part", true)
+    let h = poraui.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, false)
+    h.redraw()
+
+    assert h.click("root/page/shell/topbar/menus/menu_File")
+    let _ = h.settle(30)
+    assert h.model.menu == .Some(0)
+
+    assert h.click("root/menu_open/place/panel/items/item_0/hit")
+    let _ = h.settle(30)
+    assert h.model.menu.is_none()
+    assert h.model.active_modal == .NewDoc
+}

@@ -49,6 +49,9 @@ pub enum FileOrder {
 /// Application messages for Elm-style PoraUI state updates.
 pub enum Msg {
     Noop
+    ToggleMenu { idx: u64 }
+    CloseMenu
+    PickMenu { menu: u64, idx: u64 }
     // Document tabs, Paper-Space Layout tabs & modal management
     SwitchDocTab { nav: poraui.Navigation }
     SetLayoutTab { idx: u64 }
@@ -196,6 +199,7 @@ pub struct Model {
     pub polar_track: bool = true
     pub osnap: OsnapState = OsnapState {}
     pub active_modal: ActiveModal = .None
+    pub menu: Option<u64> = .None
     // New Document modal state
     pub new_name: str = "Custom Part"
     pub new_units_idx: u64 = 0
@@ -491,12 +495,13 @@ priv fn draw_prop_row(mut v: ui.View<Msg>, key: str, label: str, value: str, t: 
 
 priv fn draw_toolbar(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
     let bar_st = ui.Style { bg: .Some(poraui.ink(t.surface)) }
-    v.row("topbar", ui.Box { w: .Fill, h: .Fixed(46.0), pad: ui.Insets.xy(10.0, 0.0), gap: 6.0, align: .Center, style: v.style(bar_st) }) { mut v =>
-        poraui.pora_icon(mut v, "logo", .Boxes, 18.0, t.accent, "")
-        poraui.text(mut v, "brand", "Blood CAD", t, poraui.Text { size: t.font_md, face: ui.FACE_SEMIBOLD })
+    v.row("topbar", ui.Box { w: .Fill, h: .Fixed(46.0), pad: ui.Insets { left: 0.0, top: 0.0, right: 10.0, bottom: 0.0, specified: true }, gap: 6.0, align: .Center, style: v.style(bar_st) }) { mut v =>
+        v.spacer("window_buttons", .Fixed(window_buttons()), .Hug)
+        draw_menu_bar(s, mut v)
         if s.dirty {
             poraui.chip(mut v, "dirty_chip", "*", t, poraui.Chip { color: .Warning, variant: .Soft, size: .Sm })
         }
+        poraui.separator(mut v, "sep_menu", .Vertical, t)
         poraui.toolbar(mut v, "main_tb", "CAD Actions", t) { mut v =>
             poraui.button(mut v, "tb_new", "New", t, tb_btn(.Ghost, .Some(.FilePlus)), Msg.OpenModal { which: .NewDoc })
             poraui.button(mut v, "tb_file", "File", t, tb_btn(.Ghost, .Some(.Folder)), Msg.OpenModal { which: .FileDialog })
@@ -1235,6 +1240,7 @@ priv fn draw_modals(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
         .None => {}
     }
 
+    draw_open_menu(s, mut v)
     if s.cmd_palette.overlay.open {
         poraui.command_palette(mut v, "cmd_palette", s.cmd_palette, t, poraui.Picker { width: 520.0, rows: 7, row_height: 44.0 }) { move ev => Msg.PaletteEvent { ev } }
     }
@@ -1261,6 +1267,7 @@ priv fn draw_workbench(s: Model, mut v: ui.View<Msg>) {
                 draw_status_bar(s, mut v, t)
             }
         }
+        declare_keys(s, mut v)
         draw_modals(s, mut v, t)
     }
 }
@@ -1389,6 +1396,20 @@ impl ui.App<Msg> for Model {
     fn on(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         match msg {
             .Noop => {}
+            .ToggleMenu { idx } => {
+                s.menu = if s.menu == .Some(idx) { .None } else { .Some(idx) }
+            }
+            .CloseMenu => { s.menu = .None }
+            .PickMenu { menu, idx } => {
+                let act: Option<Msg> = {
+                    let items = menu_items(s, menu)
+                    if idx < items.len() && !items[idx].off && !items[idx].label.is_empty() {
+                        .Some(items[idx].act.clone())
+                    } else { .None }
+                }
+                s.menu = .None
+                if act is .Some(next) { ui.App.on(mut s, next, mut cmds) }
+            }
             .SwitchDocTab { nav } => {
                 let idx = nav.focus(mut cmds)
                 switch_sample_tab(mut s, idx)
