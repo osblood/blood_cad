@@ -16,7 +16,7 @@ Blood CAD exposes the same modeling and export capabilities across the desktop *
 
 Press **`⌘K`** (or click **Cmd** / **Palette**) to open the searchable Command Palette listing every command registered in `cad_engine.list_commands()`.
 
-Both the bottom command bar in `hcad_ui` and `hcad run --cmd` / `--script` accept either JSON payloads (`feature.box {"w":40,"d":30,"h":12}`) or concise CADCraft / AutoCAD-style commands:
+Both the bottom command bar in `hcad_ui` and `hcad run --cmd` / `--script` accept either JSON payloads (`feature.box {"w":40,"d":30,"h":12}`) or concise AutoCAD-style and parametric CAD shorthand commands (see the full [Commands Reference](./08_commands/01_overview.md)):
 
 ```text
 # Build a drilled mounting plate

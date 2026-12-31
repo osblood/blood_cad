@@ -1,6 +1,6 @@
 # Introduction
 
-Blood CAD (`hcad` / `hcad_ui`) is a native parametric 2D and 3D computer-aided design application and headless binary RPC service written in **Blood** (`0.0.28`), inspired by CADCraft and built on **PoraUI (BloodHeroUI)**. It combines an architectural 2D drafting environment (layers, hatches, blocks, dimensions, OSNAP, and Paper-Space PDF plotting) with a parametric 3D solid modeling kernel (sketches, extrusions, revolutions, lofts, CSG booleans, patterns, and section cuts).
+Blood CAD (`hcad` / `hcad_ui`) is a native Blood GPU 2D drafting and 3D parametric CAD workbench and headless binary RPC service written in **Blood** (`0.0.28`), inspired by AutoCAD, Fusion 360, FreeCAD, and SolidWorks and built on **PoraUI (BloodHeroUI)**. It combines an architectural 2D drafting environment (layers, hatches, blocks, dimensions, OSNAP, and Paper-Space PDF plotting) with a parametric 3D solid modeling kernel (sketches, extrusions, revolutions, lofts, CSG booleans, patterns, and section cuts).
 
 <!-- mdbooklet:image width="100%" align="center" caption="Figure 1: Blood CAD Desktop Workbench in Light Mode showing the Mounting Bracket, Feature Tree, and 3D Modeling Palette" -->
 ![Blood CAD Desktop Workbench in Light Mode showing the Mounting Bracket, Feature Tree, and 3D Modeling Palette](img/part_light.png)
@@ -77,4 +77,5 @@ data = [21, 12, 12, 12, 5, 10]
 - Read [3D Solid Modeling, Booleans & Viewport](./05_solid_modeling.md) for 3D primitives, solid features, CSG booleans, patterns, parametric variables, section cuts, display modes, and interactive orbit.
 - Read [OSchema RPC Backend and Headless Server](./06_rpc_backend_and_headless_server.md) for the 4 RPC domains, auto-generated SVG schema diagrams, and headless daemon lifecycle.
 - Read [CLI, Command Palette & Export Formats](./07_cli_and_export_formats.md) for the Export/Plot PDF modal, CLI subcommands, command bar syntax, and all supported file formats.
+- Read [Commands Reference](./08_commands/01_overview.md) for the complete catalog of all 57 engine commands, AutoCAD aliases, coordinate syntax, batch RPC execution, and CLI subcommands.
 - Read [Development and Testing](./08_development_and_testing.md) for `make` targets, unit/RPC/UI harness tests, and Light & Dark snapshot verification.
