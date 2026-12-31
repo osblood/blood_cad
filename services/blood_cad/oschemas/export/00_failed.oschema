@@ -1,0 +1,8 @@
+# blood_cad.export — error definitions
+
+FailedKind = "not_open" | "io" | "format" | "render"
+
+Failed = {
+  kind:   FailedKind
+  detail: str
+}

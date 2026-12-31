@@ -1,0 +1,8 @@
+# blood_cad.model — error definitions
+
+FailedKind = "not_open" | "not_found" | "wrong" | "rebuild"
+
+Failed = {
+  kind:   FailedKind
+  detail: str
+}

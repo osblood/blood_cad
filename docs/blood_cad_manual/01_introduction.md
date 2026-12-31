@@ -14,7 +14,7 @@ Blood CAD separates geometric computation, parametric history, software renderin
 | 3D Viewport Renderer | `lib/cad_render` | Orbit camera, z-buffered software rasterizer, Phong/Gooch shading, wireframe, PNG export |
 | CAD File Codecs | `lib/cad_io` | Binary/ASCII STL, Wavefront OBJ, ASCII DXF, ISO 10303-21 STEP, SVG, `.bcad` JSON |
 | Command & Session Engine | `lib/cad_engine` | Unified JSON command registry, CADCraft-style command-line parser, session state |
-| Desktop App & CLI | `app/` (`hcad`) | Native GPU PoraUI workbench, headless `--scene`/`--snap`, `--debug`, full CLI |
+| Desktop App & Headless Server | `server/` (`hcad`), `ui/` (`hcad_ui`) | Headless OSchema binary RPC daemon + CLI (`hcad`) and native GPU PoraUI workbench (`hcad_ui`) |
 
 ## Quick Start
 
@@ -26,7 +26,7 @@ make check
 make install
 ```
 
-Launch the interactive desktop workbench with `hcad`, or inspect a sample mounting bracket directly from the command line:
+Launch the headless RPC daemon with `hcad --server`, launch the interactive desktop workbench with `hcad_ui`, or inspect a sample mounting bracket directly from the command line:
 
 ```bash
 hcad new bracket.bcad --sample bracket
@@ -36,8 +36,9 @@ hcad render bracket.bcad bracket.png --mode edges --theme dark
 
 ## Reading Guide
 
-- Read [Architecture](./02_architecture.md) for the package graph, ownership model, and rendering pipeline.
+- Read [Architecture](./02_architecture.md) for the package graph, two-binary split, and rendering pipeline.
 - Read [Sketching and Constraints](./03_sketching_and_constraints.md) to author constrained 2D profiles and inspect solver convergence.
 - Read [Solid Modeling](./04_solid_modeling.md) for primitives, extrusions, revolutions, CSG booleans, and feature-tree rebuilds.
-- Read [CLI and Export Formats](./05_cli_and_export_formats.md) for subcommands, CAD scripts, and STL/OBJ/DXF/STEP/SVG codecs.
-- Read [Development and Testing](./06_development_and_testing.md) for unit tests, hostless UI harness checks, and headless PNG snapshots.
+- Read [OSchema RPC Backend and Headless Server](./05_rpc_backend_and_headless_server.md) for the 4 RPC domains, 35 methods, and headless daemon lifecycle.
+- Read [CLI and Export Formats](./06_cli_and_export_formats.md) for subcommands, CAD scripts, and STL/OBJ/DXF/STEP/SVG codecs.
+- Read [Development and Testing](./07_development_and_testing.md) for unit tests, RPC layer tests, hostless UI harness checks, and headless PNG snapshots.

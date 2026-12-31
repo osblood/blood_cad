@@ -1,0 +1,138 @@
+/// Live implementation of the `blood_cad.document` OSchema RPC domain.
+namespace cad_server.document
+
+priv fn fail_doc(kind: FailedKind, detail: str) -> rpcbin.Fault {
+    let payload = std.json.encode(Failed { kind, detail: detail.clone() })
+    rpcbin.declared(0, detail, .Some(payload))
+}
+
+priv fn to_vec3(v: cad_math.Vec3) -> Vec3 { Vec3 { x: v.x, y: v.y, z: v.z } }
+
+priv fn to_mass_props(p: cad_math.MassProps) -> MassProperties {
+    MassProperties {
+        volume: p.volume
+        surface_area: p.surface_area
+        centroid: to_vec3(p.centroid)
+        bounds_min: to_vec3(p.bounds.min)
+        bounds_max: to_vec3(p.bounds.max)
+        size: to_vec3(p.bounds.size())
+        vert_count: p.vert_count
+        tri_count: p.tri_count
+    }
+}
+
+priv fn to_doc_info(d: cad_server.OpenDoc) -> DocumentInfo {
+    DocumentInfo {
+        document_id: d.id.clone()
+        name: d.session.doc.name.clone()
+        units: d.session.doc.units.clone()
+        path: d.path.clone()
+        version: d.version
+        feature_count: d.session.doc.features.len()
+        sketch_count: d.session.doc.sketches.len()
+        body_count: d.session.rebuild.bodies.len()
+        tri_count: d.session.rebuild.props.tri_count
+        volume: d.session.rebuild.props.volume
+    }
+}
+
+pub layer DocumentApi.Live: DocumentApi needs { cad_server.Workspace, rpcbin.Caller, std.sys.Fs } {
+    fn document_create(request: DocumentCreate) -> DocumentInfo fails { rpcbin.Fault } {
+        cad_server.require_caller()?
+        let name = request.name ?? ""
+        let sample = request.sample ?? ""
+        to_doc_info(cad_server.Workspace.create_doc(name, sample))
+    }
+
+    fn document_open(request: DocumentOpen) -> DocumentInfo fails { rpcbin.Fault } {
+        cad_server.require_caller()?
+        let path = request.path.trim()
+        if path == "" { fail fail_doc(.Wrong, "path is required") }
+        let text = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { kind, .. } => fail fail_doc(.Io, "cannot read '$path': $kind")
+            std.Malformed { .. } => fail fail_doc(.Format, "'$path' is not valid UTF-8")
+        }
+        let doc = cad_io.read_project_json(text) catch {
+            e => fail fail_doc(.Format, e.why)
+        }
+        to_doc_info(cad_server.Workspace.open_doc(path, move doc))
+    }
+
+    fn document_list() -> std.Vec<DocumentInfo> fails { rpcbin.Fault } {
+        cad_server.require_caller()?
+        let out: std.Vec<DocumentInfo> = []
+        for d in cad_server.Workspace.list_docs() { out.push(to_doc_info(d)) }
+        out
+    }
+
+    fn document_info(document_id: str) -> DocumentDetails fails { rpcbin.Fault } {
+        cad_server.require_caller()?
+        let .Some(d) = cad_server.Workspace.get_doc(document_id) else {
+            fail fail_doc(.NotOpen, "document '$document_id' is not open")
+        }
+        let features: std.Vec<FeatureSummary> = []
+        for f in d.session.doc.features {
+            features.push(FeatureSummary { id: f.id, name: f.name.clone(), kind: f.kind.label(), suppressed: f.suppressed })
+        }
+        let sketches: std.Vec<SketchSummary> = []
+        for i in 0..d.session.doc.sketches.len() {
+            let sk = d.session.doc.sketches[i]
+            sketches.push(SketchSummary {
+                index: i
+                name: sk.name.clone()
+                points: sk.points.len()
+                entities: sk.entities.len()
+                constraints: sk.constraints.len()
+            })
+        }
+        DocumentDetails {
+            info: to_doc_info(d)
+            features
+            sketches
+            props: to_mass_props(d.session.rebuild.props)
+            errors: d.session.rebuild.errors.clone()
+        }
+    }
+
+    fn document_save(request: DocumentSave) -> str fails { rpcbin.Fault } {
+        cad_server.require_caller()?
+        let .Some(d) = cad_server.Workspace.get_doc(request.document_id) else {
+            fail fail_doc(.NotOpen, "document '${request.document_id}' is not open")
+        }
+        let target = if request.path is .Some(p) { p.clone() } else { d.path.clone() }
+        if target.trim() == "" {
+            fail fail_doc(.Wrong, "save requires a target path")
+        }
+        let json = cad_io.write_project_json(d.session.doc)
+        std.sys.write_text(target, json) catch {
+            std.sys.IoError { kind, .. } => fail fail_doc(.Io, "failed to write '$target': $kind")
+        }
+        let _ = cad_server.Workspace.set_path(request.document_id, target)
+        target
+    }
+
+    fn document_close(request: DocumentClose) -> bool fails { rpcbin.Fault } {
+        cad_server.require_caller()?
+        if !cad_server.Workspace.close_doc(request.document_id) {
+            fail fail_doc(.NotOpen, "document '${request.document_id}' is not open")
+        }
+        true
+    }
+
+    fn document_undo(request: DocumentUndo) -> DocumentInfo fails { rpcbin.Fault } {
+        cad_server.require_caller()?
+        let redo = request.redo ?? false
+        let .Some(d) = cad_server.Workspace.undo_doc(request.document_id, redo) else {
+            fail fail_doc(.NotOpen, "document '${request.document_id}' is not open")
+        }
+        to_doc_info(d)
+    }
+
+    fn document_measure(document_id: str) -> MassProperties fails { rpcbin.Fault } {
+        cad_server.require_caller()?
+        let .Some(d) = cad_server.Workspace.get_doc(document_id) else {
+            fail fail_doc(.NotOpen, "document '$document_id' is not open")
+        }
+        to_mass_props(d.session.rebuild.props)
+    }
+}

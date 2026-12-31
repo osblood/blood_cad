@@ -1,0 +1,18 @@
+# blood_cad.system — health and runtime diagnostics
+
+Health = {
+  version:         str
+  uptime:          u64
+  open_documents:  u64
+  total_features:  u64
+  total_triangles: u64
+  calls:           u64
+}
+
+service SystemService {
+  version:     "0.1.0"
+  description: "Health and runtime diagnostics of the headless Blood CAD service."
+
+  ping()   -> bool   @auth(public)
+  health() -> Health @readonly
+}

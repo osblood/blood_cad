@@ -1,0 +1,12 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "blood_cad"
+domain  = "system"
+summary = "Check health, liveness, and runtime statistics of the headless blood_cad daemon."
+
+purposes = [
+  "ping the blood_cad daemon for liveness",
+  "inspect health, uptime, and open CAD document counts",
+  "check total features, triangles, and RPC call metrics",
+]

@@ -1,7 +1,7 @@
-/// `hcad`: Native parametric 2D/3D CAD desktop application and CLI in Blood.
+/// `hcad_ui`: Native GPU desktop CAD workbench built on PoraUI (BloodHeroUI).
 Package {
-    name: "hcad"
-    entry: "hcad.main"
+    name: "hcad_ui"
+    entry: "hcad_ui.main"
     ffi: .Some { value: Ffi { symbols: [] } }
     deps: [
         Dep { name: "cad_math", source: .Path { path: "../lib/cad_math" } }

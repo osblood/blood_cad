@@ -1,0 +1,13 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "blood_cad"
+domain  = "export"
+summary = "Export open CAD documents to STL, OBJ, STEP, DXF, SVG, or .bcad and render headless 3D PNG previews."
+
+purposes = [
+  "export a 3D part to binary or ASCII STL",
+  "export a 3D part to Wavefront OBJ or ISO 10303-21 STEP",
+  "export a 2D sketch or orthographic view to DXF or SVG",
+  "render a shaded, wireframe, X-ray, or Gooch 3D PNG preview headlessly",
+]

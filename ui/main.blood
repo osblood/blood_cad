@@ -1,5 +1,5 @@
-/// `hcad`: Native parametric 2D/3D CAD desktop application and headless CLI in Blood.
-namespace hcad
+/// `hcad_ui`: Native GPU desktop CAD workbench built on PoraUI (`poraui.*`).
+namespace hcad_ui
 
 priv fn wants_capture(args: Vec<str>) -> bool {
     for a in args {
@@ -10,12 +10,10 @@ priv fn wants_capture(args: Vec<str>) -> bool {
     false
 }
 
-/// Application entry point supporting headless CLI subcommands, `poraui.capture` scenes,
-/// standard Hero flags (`command_line`), and the native GPU PoraUI desktop window (`ui_debug`).
+/// Entry point for the desktop CAD window supporting `poraui.capture`, `--debug`, and standard Hero flags.
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks } {
         let args = std.os.args()
-        if dispatch_cli(args) is .Some(code) { return code }
         if wants_capture(args) {
             return poraui.capture.command_themed<Model, Msg>(
                 "Blood CAD",
@@ -27,9 +25,9 @@ pub fn main() -> u8 {
         }
         if command_line.standard(
             command_line.About {
-                name: "hcad"
+                name: "hcad_ui"
                 version: "0.1.0"
-                line: "Native parametric 2D/3D CAD application in Blood"
+                line: "Native GPU desktop CAD workbench in Blood (use `hcad` for headless server & CLI)"
                 serves: false
                 window: true
             },

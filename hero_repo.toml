@@ -2,13 +2,11 @@
 
 name              = "blood_cad"
 display           = "Blood CAD"
-description       = "Native parametric 2D/3D CAD application and CLI in Blood (port of CADCraft)."
+description       = "Native parametric 2D/3D CAD application, headless binary RPC service, and CLI in Blood (port of CADCraft)."
 status            = "construction"
 forge_org         = "blood_code"
 forge_repo        = "blood_cad"
 forge_repo_branch = "development"
-
-services = []
 
 [[content]]
 name         = "blood_cad_docs"
@@ -23,7 +21,26 @@ dependencies = []
 name         = "blood_cad_manual"
 path         = "docs/blood_cad_manual"
 display      = "Blood CAD Manual"
-description  = "Engineering and user manual for Blood CAD (hcad): 2D parametric sketching, 3D solid modeling, CSG booleans, viewport rendering, CAD I/O, and CLI workflows."
+description  = "Engineering and user manual for Blood CAD (hcad & hcad_ui): 2D parametric sketching, 3D solid modeling, CSG booleans, headless OSchema RPC backend, viewport rendering, CAD I/O, and CLI workflows."
 status       = "ok"
 content_type = "hero_doc"
 dependencies = []
+
+[[services]]
+name           = "blood_cad"
+path           = "services/blood_cad"
+display        = "Blood CAD"
+description    = "Headless parametric 2D/3D CAD binary RPC service (document, model, export, system)."
+version        = "0.1.0"
+status         = "construction"
+prefix         = ""
+purpose        = ["rpc"]
+implementation = "other"
+sockets        = []
+dioxuswidgets  = []
+dependencies   = []
+
+[[services.binaries]]
+name        = "hcad"
+server_args = ["--server"]
+description = "Headless Blood CAD binary RPC daemon (--server) and CLI (zero GUI/GPU dependencies)."

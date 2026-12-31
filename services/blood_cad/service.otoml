@@ -1,0 +1,17 @@
+O:
+format      = "hero.service/1"
+name        = "blood_cad"
+title       = "Blood CAD"
+line        = "Parametric 2D/3D CAD modeling, sketching, CSG booleans, measurement, and export over headless binary RPC"
+description = "Creates, opens, edits, measures, renders, and exports parametric 2D sketches and 3D solid models (STL, OBJ, STEP, DXF, SVG, PNG, .bcad) headlessly for agents, flows, CLI users, and the desktop UI."
+status      = "construction"
+tags        = ["cad", "3d", "parametric", "csg", "sketch"]
+
+[[programs]]
+name = "hcad"
+kind = "daemon"
+dir  = "server"
+line = "Headless Blood CAD binary RPC daemon (--server) and CLI."
+
+[run]
+args = ["--server"]

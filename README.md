@@ -10,19 +10,23 @@ Native parametric 2D/3D Computer-Aided Design (CAD) application and headless CLI
 - **Software 3D Renderer & Native GPU Viewport (`lib/cad_render`)**: Orbit/pan/zoom camera with perspective and orthographic presets (`Iso`, `Front`, `Back`, `Top`, `Bottom`, `Left`, `Right`), 3-point studio Phong and technical Gooch shading, `Shaded`, `ShadedEdges`, `Wireframe`, and `XRay` display modes, ground grid, 2D sketch overlay, XYZ orientation triad, and PNG export via Blood's `image` package.
 - **CAD File Format Codecs (`lib/cad_io`)**: Binary & ASCII **STL** read/write, Wavefront **OBJ** read/write, ASCII **DXF** (R2000 / AC1015) 2D sketch read/write, ISO 10303-21 **STEP** AP214 faceted B-Rep export, vector orthographic **SVG** export, and native `.bcad` JSON project persistence.
 - **Unified Command Engine (`lib/cad_engine`)**: 30+ JSON-schema commands and a CADCraft-style command-line interpreter shared across the desktop GUI, headless CLI, scripts, and AI agents.
-- **Native Desktop App & Headless CLI (`app/` -> `hcad`)**: Single binary supporting the PoraUI GPU desktop workbench (live `upload_image` software viewport + vector GPU canvas fallback, Feature Tree, Inspector, Mass Properties, Command Line, Light/Dark themes), `poraui.capture` (`--scene`/`--snap`), `--debug` live window automation (`ui_debug`), and full CLI subcommands.
+- **Headless OSchema Binary RPC Service (`services/blood_cad/`, `server/` -> `hcad`)**: Four OSchema domains (`document`, `model`, `export`, `system` — 35 RPC methods) served over `rpc_bin.sock` with embedded service metadata (`--meta`), `--server`/`--start`/`--stop`/`--status`/`--health`, and full CLI subcommands. Zero GUI or GPU library dependencies (`ldd target/hcad` links only standard libc/pthread).
+- **Native Desktop Workbench (`ui/` -> `hcad_ui`)**: PoraUI GPU desktop CAD window (live `upload_image` software viewport + chunked GPU vector canvas, Feature Tree, Inspector, Mass Properties, Command Line, Light/Dark themes), `poraui.capture` (`--scene`/`--snap`), and `--debug` live window automation (`ui_debug`).
 
 ## Quick Start
 
 ```bash
-# Mirror shared libraries, type-check, lint, and run all unit & UI harness tests
+# Generate OSchema bindings, check, lint, and run all unit, RPC, and UI harness tests
 make check
 
-# Build target/hcad and install into ~/hero/bin/hcad
+# Build and install both hcad (headless server + CLI) and hcad_ui (desktop window) into ~/hero/bin
 make install
 
+# Run the headless binary RPC daemon
+hcad --server
+
 # Launch the native GPU desktop CAD workbench
-make run
+make ui-run
 
 # Capture headless PNG snapshots into target/snaps/
 make snap

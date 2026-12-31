@@ -1,0 +1,15 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "blood_cad"
+domain  = "document"
+summary = "Manage open parametric CAD documents: create, open, list, inspect, save, close, undo/redo, and measure mass properties."
+
+purposes = [
+  "create a new empty or sample CAD part document",
+  "open a .bcad project file into the server workspace",
+  "list open CAD documents and inspect their feature trees",
+  "save a CAD document to disk as .bcad JSON",
+  "undo or redo modeling operations on a document",
+  "measure volume, surface area, centroid, and dimensions",
+]

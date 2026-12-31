@@ -1,0 +1,149 @@
+/// Direct OSchema RPC layer tests across document, model, export, and system domains plus CLI tests.
+namespace cad_server
+
+fn approx(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol }
+
+fn local_caller() -> rpcbin.SessionInfo {
+    rpcbin.SessionInfo { rpc_session: rpcbin.Bin { bytes: [] }, box: true, admin: true, ends_at: rpcbin.Time { secs: 0 } }
+}
+
+priv fn run_full_rpc_suite(state: std.sync.Mutex<WorkspaceState>) needs { std.sys.Fs, std.sys.Clock, rpcbin.Caller } fails { rpcbin.Fault, std.sys.IoError } {
+    provide { Workspace.In(state) } {
+        provide { AllDomains } {
+            assert cad_server.system.SystemApi.ping()?
+
+            let doc = cad_server.document.DocumentApi.document_create(
+                cad_server.document.DocumentCreate { name: .Some("RpcPlate") }
+            )?
+            assert doc.document_id == "doc_1" && doc.feature_count == 0
+
+            let b1 = cad_server.model.ModelApi.add_box(
+                cad_server.model.AddBox { document_id: doc.document_id.clone(), w: 40.0, d: 30.0, h: 10.0 }
+            )?
+            assert b1.feature_id == 1 && approx(b1.volume, 12000.0, 1.0)
+
+            let c1 = cad_server.model.ModelApi.add_cylinder(
+                cad_server.model.AddCylinder { document_id: doc.document_id.clone(), radius: 6.0, height: 20.0 }
+            )?
+            assert c1.feature_id == 2
+
+            let sub = cad_server.model.ModelApi.boolean_op(
+                cad_server.model.BooleanReq {
+                    document_id: doc.document_id.clone()
+                    op: .Subtract
+                    target_id: b1.feature_id
+                    tool_id: c1.feature_id
+                }
+            )?
+            assert sub.feature_id == 3 && sub.volume < 11000.0 && sub.volume > 10500.0
+
+            let props = cad_server.document.DocumentApi.document_measure(doc.document_id)?
+            assert approx(props.volume, sub.volume, 1.0e-3) && props.tri_count > 40
+
+            let details = cad_server.document.DocumentApi.document_info(doc.document_id)?
+            assert details.features.len() == 3 && details.errors.is_empty()
+
+            let stl_res = cad_server.export.ExportApi.export_file(
+                cad_server.export.ExportFileReq { document_id: doc.document_id.clone(), path: "/rpc_plate.stl" }
+            )?
+            assert stl_res.bytes > 84 && stl_res.tri_count == props.tri_count
+
+            let step_text = cad_server.export.ExportApi.export_text(
+                cad_server.export.ExportTextReq { document_id: doc.document_id.clone(), format: .Step }
+            )?
+            assert step_text.starts_with("ISO-10303-21;") && step_text.contains("FACETED_BREP")
+
+            let png_res = cad_server.export.ExportApi.render_png(
+                cad_server.export.RenderImageReq {
+                    document_id: doc.document_id.clone()
+                    path: "/rpc_preview.png"
+                    width: .Some(160)
+                    height: .Some(120)
+                    mode: .Some(.Gooch)
+                }
+            )?
+            assert png_res.width == 160 && png_res.height == 120 && png_res.bytes > 300
+            let png_bytes = std.sys.Fs.read("/rpc_preview.png")?
+            assert png_bytes[0] == 137u8 && png_bytes[1] == 80u8
+
+            let saved = cad_server.document.DocumentApi.document_save(
+                cad_server.document.DocumentSave { document_id: doc.document_id.clone(), path: .Some("/rpc_plate.bcad") }
+            )?
+            assert saved == "/rpc_plate.bcad"
+
+            let undone = cad_server.document.DocumentApi.document_undo(
+                cad_server.document.DocumentUndo { document_id: doc.document_id.clone() }
+            )?
+            assert undone.feature_count == 2
+
+            let h = cad_server.system.SystemApi.health()?
+            assert h.open_documents == 1 && h.total_features == 2
+
+            assert cad_server.document.DocumentApi.document_close(
+                cad_server.document.DocumentClose { document_id: doc.document_id.clone() }
+            )?
+            assert cad_server.document.DocumentApi.document_list()?.is_empty()
+        }
+    }
+}
+
+priv fn run_sketch_rpc_suite(state: std.sync.Mutex<WorkspaceState>) needs { std.sys.Fs, std.sys.Clock, rpcbin.Caller } fails { rpcbin.Fault } {
+    provide { Workspace.In(state) } {
+        provide { AllDomains } {
+            let doc = cad_server.document.DocumentApi.document_create(
+                cad_server.document.DocumentCreate { name: .Some("SketchRpc") }
+            )?
+            let sk = cad_server.model.ModelApi.sketch_rect(
+                cad_server.model.SketchRect { document_id: doc.document_id.clone(), w: 20.0, h: 15.0 }
+            )?
+            let solved = cad_server.model.ModelApi.sketch_solve(
+                cad_server.model.SketchSolveReq { document_id: doc.document_id.clone(), sketch_index: sk.feature_id }
+            )?
+            assert solved.converged && solved.max_residual < 1.0e-6
+
+            let ext = cad_server.model.ModelApi.extrude(
+                cad_server.model.ExtrudeReq { document_id: doc.document_id.clone(), sketch_index: sk.feature_id, depth: 10.0 }
+            )?
+            assert approx(ext.volume, 3000.0, 1.0e-3)
+
+            let cmd = cad_server.model.ModelApi.run_command(
+                cad_server.model.RunCommandReq { document_id: doc.document_id.clone(), command: "measure" }
+            )?
+            assert cmd.ok && cmd.message.contains("3000")
+
+            let cmds = cad_server.model.ModelApi.list_commands()?
+            assert cmds.len() >= 25
+        }
+    }
+}
+
+test "OSchema RPC layers: create, model, CSG subtract, measure, export STL/STEP/PNG, undo, close, health" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, rpcbin.Caller.Is(local_caller()) } {
+        let state = std.sync.Mutex.new(WorkspaceState.new(now_secs()))
+        defer { let _ = std.sync.Mutex.into_inner(move state) }
+        run_full_rpc_suite(state)?
+    }
+}
+
+test "OSchema RPC sketch, solve, extrude, and run_command workflow" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, rpcbin.Caller.Is(local_caller()) } {
+        let state = std.sync.Mutex.new(WorkspaceState.new(now_secs()))
+        defer { let _ = std.sync.Mutex.into_inner(move state) }
+        run_sketch_rpc_suite(state)?
+    }
+}
+
+test "Headless CLI subcommands work end-to-end on MemFs" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        assert dispatch_cli(["new", "/part.bcad", "--sample", "bracket"]) == .Some(0)
+        assert dispatch_cli(["build", "/part.bcad"]) == .Some(0)
+        assert dispatch_cli(["measure", "/part.bcad", "--json"]) == .Some(0)
+        assert dispatch_cli(["export", "/part.bcad", "/part.stl"]) == .Some(0)
+        assert dispatch_cli(["export", "/part.bcad", "/part.obj"]) == .Some(0)
+        assert dispatch_cli(["export", "/part.bcad", "/part.step"]) == .Some(0)
+        assert dispatch_cli(["export", "/part.bcad", "/part.svg"]) == .Some(0)
+        assert dispatch_cli(["render", "/part.bcad", "/preview.png", "--width", "120", "--height", "90"]) == .Some(0)
+        let png = std.sys.Fs.read("/preview.png")?
+        assert png.len() > 200 && png[0] == 137u8 && png[1] == 80u8
+    }
+}

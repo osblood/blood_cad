@@ -1,0 +1,8 @@
+# blood_cad.document — error definitions
+
+FailedKind = "io" | "format" | "not_open" | "not_found" | "wrong"
+
+Failed = {
+  kind: FailedKind
+  detail: str
+}

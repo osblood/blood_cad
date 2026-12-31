@@ -1,0 +1,207 @@
+/// Live implementation of the `blood_cad.model` OSchema RPC domain.
+namespace cad_server.model
+
+priv fn fail_model(kind: FailedKind, detail: str) -> rpcbin.Fault {
+    let payload = std.json.encode(Failed { kind, detail: detail.clone() })
+    rpcbin.declared(0, detail, .Some(payload))
+}
+
+priv fn exec_feature(doc_id: str, cmd: str, params_json: str) -> FeatureResult needs { cad_server.Workspace, rpcbin.Caller } fails { rpcbin.Fault } {
+    cad_server.require_caller()?
+    let .Some((reply, d)) = cad_server.Workspace.run_json(doc_id, cmd, params_json) else {
+        fail fail_model(.NotOpen, "document '$doc_id' is not open")
+    }
+    if !reply.ok {
+        fail fail_model(.Wrong, reply.message)
+    }
+    FeatureResult {
+        document_id: d.id.clone()
+        feature_id: reply.feature_id ?? 0
+        version: d.version
+        tri_count: d.session.rebuild.props.tri_count
+        volume: d.session.rebuild.props.volume
+        message: reply.message
+    }
+}
+
+priv fn opt_name_kv(name: std.Option<str>) -> str {
+    if name is .Some(n) {
+        let safe = n.replace("\"", "'")
+        ",\"name\":\"$safe\""
+    } else {
+        ""
+    }
+}
+
+pub layer ModelApi.Live: ModelApi needs { cad_server.Workspace, rpcbin.Caller } {
+    fn add_box(request: AddBox) -> FeatureResult fails { rpcbin.Fault } {
+        let centered = if request.centered ?? true { "true" } else { "false" }
+        let json = "{\"w\":${cad_io.fmt_f64(request.w)},\"d\":${cad_io.fmt_f64(request.d)},\"h\":${cad_io.fmt_f64(request.h)},\"centered\":$centered${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "feature.box", json)?
+    }
+
+    fn add_cylinder(request: AddCylinder) -> FeatureResult fails { rpcbin.Fault } {
+        let segs = request.segments ?? 24
+        let centered = if request.centered ?? true { "true" } else { "false" }
+        let json = "{\"radius\":${cad_io.fmt_f64(request.radius)},\"height\":${cad_io.fmt_f64(request.height)},\"segments\":$segs,\"centered\":$centered${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "feature.cylinder", json)?
+    }
+
+    fn add_sphere(request: AddSphere) -> FeatureResult fails { rpcbin.Fault } {
+        let rings = request.rings ?? 16
+        let segs = request.segments ?? 24
+        let json = "{\"radius\":${cad_io.fmt_f64(request.radius)},\"rings\":$rings,\"segments\":$segs${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "feature.sphere", json)?
+    }
+
+    fn add_cone(request: AddCone) -> FeatureResult fails { rpcbin.Fault } {
+        let rt = request.radius_top ?? 0.0
+        let segs = request.segments ?? 24
+        let centered = if request.centered ?? true { "true" } else { "false" }
+        let json = "{\"radius_bottom\":${cad_io.fmt_f64(request.radius_bottom)},\"radius_top\":${cad_io.fmt_f64(rt)},\"height\":${cad_io.fmt_f64(request.height)},\"segments\":$segs,\"centered\":$centered${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "feature.cone", json)?
+    }
+
+    fn add_torus(request: AddTorus) -> FeatureResult fails { rpcbin.Fault } {
+        let maj_s = request.major_segs ?? 28
+        let min_s = request.minor_segs ?? 16
+        let json = "{\"major_radius\":${cad_io.fmt_f64(request.major_radius)},\"minor_radius\":${cad_io.fmt_f64(request.minor_radius)},\"major_segs\":$maj_s,\"minor_segs\":$min_s${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "feature.torus", json)?
+    }
+
+    fn add_chamfer_box(request: AddChamferBox) -> FeatureResult fails { rpcbin.Fault } {
+        let centered = if request.centered ?? true { "true" } else { "false" }
+        let json = "{\"w\":${cad_io.fmt_f64(request.w)},\"d\":${cad_io.fmt_f64(request.d)},\"h\":${cad_io.fmt_f64(request.h)},\"bevel\":${cad_io.fmt_f64(request.bevel)},\"centered\":$centered${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "feature.chamfer_box", json)?
+    }
+
+    fn sketch_rect(request: SketchRect) -> FeatureResult fails { rpcbin.Fault } {
+        let x = request.x ?? (-request.w * 0.5)
+        let y = request.y ?? (-request.h * 0.5)
+        let json = "{\"w\":${cad_io.fmt_f64(request.w)},\"h\":${cad_io.fmt_f64(request.h)},\"x\":${cad_io.fmt_f64(x)},\"y\":${cad_io.fmt_f64(y)}${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "sketch.rect", json)?
+    }
+
+    fn sketch_circle(request: SketchCircle) -> FeatureResult fails { rpcbin.Fault } {
+        let cx = request.cx ?? 0.0
+        let cy = request.cy ?? 0.0
+        let json = "{\"radius\":${cad_io.fmt_f64(request.radius)},\"cx\":${cad_io.fmt_f64(cx)},\"cy\":${cad_io.fmt_f64(cy)}${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "sketch.circle", json)?
+    }
+
+    fn sketch_polygon(request: SketchPolygon) -> FeatureResult fails { rpcbin.Fault } {
+        let cx = request.cx ?? 0.0
+        let cy = request.cy ?? 0.0
+        let json = "{\"sides\":${request.sides},\"radius\":${cad_io.fmt_f64(request.radius)},\"cx\":${cad_io.fmt_f64(cx)},\"cy\":${cad_io.fmt_f64(cy)}${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "sketch.polygon", json)?
+    }
+
+    fn sketch_solve(request: SketchSolveReq) -> SketchSolveResult fails { rpcbin.Fault } {
+        cad_server.require_caller()?
+        let .Some(rep) = cad_server.Workspace.solve_sketch(request.document_id, request.sketch_index) else {
+            fail fail_model(.NotFound, "document '${request.document_id}' or sketch #${request.sketch_index} not found")
+        }
+        SketchSolveResult {
+            converged: rep.converged
+            iterations: rep.iterations
+            max_residual: rep.max_residual
+            dof: rep.dof
+        }
+    }
+
+    fn extrude(request: ExtrudeReq) -> FeatureResult fails { rpcbin.Fault } {
+        let json = "{\"sketch_index\":${request.sketch_index},\"depth\":${cad_io.fmt_f64(request.depth)}${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "feature.extrude", json)?
+    }
+
+    fn revolve(request: RevolveReq) -> FeatureResult fails { rpcbin.Fault } {
+        let ang = request.angle_deg ?? 360.0
+        let segs = request.segments ?? 32
+        let json = "{\"sketch_index\":${request.sketch_index},\"angle_deg\":${cad_io.fmt_f64(ang)},\"segments\":$segs${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "feature.revolve", json)?
+    }
+
+    fn boolean_op(request: BooleanReq) -> FeatureResult fails { rpcbin.Fault } {
+        let op_s = match request.op {
+            .Union => "union"
+            .Subtract => "subtract"
+            .Intersect => "intersect"
+        }
+        let json = "{\"op\":\"$op_s\",\"target_id\":${request.target_id},\"tool_id\":${request.tool_id}${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "feature.boolean", json)?
+    }
+
+    fn transform(request: TransformReq) -> FeatureResult fails { rpcbin.Fault } {
+        let tx = request.tx ?? 0.0
+        let ty = request.ty ?? 0.0
+        let tz = request.tz ?? 0.0
+        let rx = request.rx ?? 0.0
+        let ry = request.ry ?? 0.0
+        let rz = request.rz ?? 0.0
+        let sx = request.sx ?? 1.0
+        let sy = request.sy ?? 1.0
+        let sz = request.sz ?? 1.0
+        let json = "{\"target_id\":${request.target_id},\"tx\":${cad_io.fmt_f64(tx)},\"ty\":${cad_io.fmt_f64(ty)},\"tz\":${cad_io.fmt_f64(tz)},\"rx\":${cad_io.fmt_f64(rx)},\"ry\":${cad_io.fmt_f64(ry)},\"rz\":${cad_io.fmt_f64(rz)},\"sx\":${cad_io.fmt_f64(sx)},\"sy\":${cad_io.fmt_f64(sy)},\"sz\":${cad_io.fmt_f64(sz)}${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "feature.transform", json)?
+    }
+
+    fn mirror(request: MirrorReq) -> FeatureResult fails { rpcbin.Fault } {
+        let ax = match request.axis { .X => "x", .Y => "y", .Z => "z" }
+        let off = request.offset ?? 0.0
+        let json = "{\"target_id\":${request.target_id},\"axis\":\"$ax\",\"offset\":${cad_io.fmt_f64(off)}${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "feature.mirror", json)?
+    }
+
+    fn linear_pattern(request: LinearPatternReq) -> FeatureResult fails { rpcbin.Fault } {
+        let dy = request.dy ?? 0.0
+        let dz = request.dz ?? 0.0
+        let json = "{\"target_id\":${request.target_id},\"count\":${request.count},\"dx\":${cad_io.fmt_f64(request.dx)},\"dy\":${cad_io.fmt_f64(dy)},\"dz\":${cad_io.fmt_f64(dz)}${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "feature.linear_pattern", json)?
+    }
+
+    fn circular_pattern(request: CircularPatternReq) -> FeatureResult fails { rpcbin.Fault } {
+        let ang = request.angle_deg ?? 360.0
+        let json = "{\"target_id\":${request.target_id},\"count\":${request.count},\"angle_deg\":${cad_io.fmt_f64(ang)}${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "feature.circular_pattern", json)?
+    }
+
+    fn shell(request: ShellReq) -> FeatureResult fails { rpcbin.Fault } {
+        let json = "{\"target_id\":${request.target_id},\"thickness\":${cad_io.fmt_f64(request.thickness)}${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "feature.shell", json)?
+    }
+
+    fn feature_suppress(request: FeatureTarget) -> FeatureResult fails { rpcbin.Fault } {
+        exec_feature(request.document_id, "feature.suppress", "{\"id\":${request.feature_id}}")?
+    }
+
+    fn feature_delete(request: FeatureTarget) -> bool fails { rpcbin.Fault } {
+        cad_server.require_caller()?
+        let .Some((reply, _)) = cad_server.Workspace.run_json(request.document_id, "feature.delete", "{\"id\":${request.feature_id}}") else {
+            fail fail_model(.NotOpen, "document '${request.document_id}' is not open")
+        }
+        if !reply.ok { fail fail_model(.NotFound, reply.message) }
+        true
+    }
+
+    fn run_command(request: RunCommandReq) -> CommandResult fails { rpcbin.Fault } {
+        cad_server.require_caller()?
+        let .Some((reply, _)) = cad_server.Workspace.run_line(request.document_id, request.command) else {
+            fail fail_model(.NotOpen, "document '${request.document_id}' is not open")
+        }
+        CommandResult {
+            ok: reply.ok
+            message: reply.message
+            feature_id: reply.feature_id
+            data_json: reply.data_json
+        }
+    }
+
+    fn list_commands() -> std.Vec<CommandMeta> fails { rpcbin.Fault } {
+        cad_server.require_caller()?
+        let out: std.Vec<CommandMeta> = []
+        for c in cad_engine.list_commands() {
+            out.push(CommandMeta { id: c.id.clone(), category: c.category.clone(), summary: c.summary.clone(), params: c.params.clone() })
+        }
+        out
+    }
+}

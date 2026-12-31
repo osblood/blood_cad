@@ -1,0 +1,186 @@
+/// Shared in-memory multi-document CAD workspace service and caller authorization helper.
+namespace cad_server
+
+pub const SERVICE_NAME: str = "blood_cad"
+pub const PROGRAM_NAME: str = "hcad"
+pub const VERSION: str = "0.1.0"
+
+/// An open CAD document managed by the headless daemon.
+pub struct OpenDoc {
+    pub id: str
+    pub path: str = ""
+    pub version: u64 = 1
+    pub session: cad_engine.CadSession
+}
+
+/// Mutable state shared across all RPC handlers under a `std.sync.Mutex`.
+pub struct WorkspaceState {
+    pub docs: Vec<OpenDoc> = []
+    pub next_doc: u64 = 1
+    pub started_secs: u64 = 0
+    pub calls: u64 = 0
+}
+
+pub fn WorkspaceState.new(started_secs: u64) -> WorkspaceState {
+    WorkspaceState { started_secs }
+}
+
+pub fn WorkspaceState.find_index(st: WorkspaceState, doc_id: str) -> Option<u64> {
+    for i in 0..st.docs.len() {
+        if st.docs[i].id == doc_id { return .Some(i) }
+    }
+    .None
+}
+
+/// Current wall-clock seconds.
+pub fn now_secs() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now() / 1_000_000_000
+}
+
+/// Authorize an RPC caller: permits local Hero (`box`), admin, or authenticated user sessions.
+pub fn require_caller() needs { rpcbin.Caller } fails { rpcbin.Fault } {
+    let who = rpcbin.Caller.who()
+    if !who.box && !who.admin && (who.user_key ?? "") == "" {
+        fail rpcbin.Fault { status: 4, code: -32054, text: "unauthorized caller", data: .None }
+    }
+}
+
+/// Typed effect providing synchronized access to the headless multi-document CAD workspace.
+pub shareable service Workspace {
+    fn create_doc(name: str, sample: str) -> OpenDoc
+    fn open_doc(path: str, move doc: cad_kernel.CadDocument) -> OpenDoc
+    fn list_docs() -> Vec<OpenDoc>
+    fn get_doc(doc_id: str) -> Option<OpenDoc>
+    fn set_path(doc_id: str, path: str) -> bool
+    fn close_doc(doc_id: str) -> bool
+    fn undo_doc(doc_id: str, redo: bool) -> Option<OpenDoc>
+    fn run_json(doc_id: str, cmd: str, params_json: str) -> Option<(cad_engine.CommandReply, OpenDoc)>
+    fn run_line(doc_id: str, line: str) -> Option<(cad_engine.CommandReply, OpenDoc)>
+    fn solve_sketch(doc_id: str, sketch_index: u64) -> Option<cad_sketch.SolveReport>
+    fn record_call()
+    fn stats() -> (u64, u64, u64, u64, u64)
+}
+
+/// Live `Workspace` implementation backed by a `std.sync.Mutex<WorkspaceState>`.
+pub layer Workspace.In(state: std.sync.Mutex<WorkspaceState>): Workspace {
+    fn create_doc(name: str, sample: str) -> OpenDoc {
+        std.sync.Mutex.with(state) { mut st =>
+            let id = "doc_${st.next_doc}"
+            st.next_doc += 1
+            let doc = match std.text.ascii_lower_str(sample.trim()) {
+                "bracket" => cad_kernel.sample_bracket()
+                "flange" => cad_kernel.sample_flange()
+                "sketch" | "lbracket" => cad_kernel.sample_sketch_part()
+                _ => cad_kernel.CadDocument.new(if name.trim() == "" { "Part ${st.next_doc - 1}" } else { name.clone() })
+            }
+            let session = cad_engine.CadSession.from_doc(move doc)
+            let entry = OpenDoc { id: id.clone(), path: "", version: 1, session }
+            let copy = entry.clone()
+            st.docs.push(move entry)
+            copy
+        }
+    }
+
+    fn open_doc(path: str, move doc: cad_kernel.CadDocument) -> OpenDoc {
+        std.sync.Mutex.with(state) { mut st =>
+            let id = "doc_${st.next_doc}"
+            st.next_doc += 1
+            let session = cad_engine.CadSession.from_doc(move doc)
+            let entry = OpenDoc { id: id.clone(), path: path.clone(), version: 1, session }
+            let copy = entry.clone()
+            st.docs.push(move entry)
+            copy
+        }
+    }
+
+    fn list_docs() -> Vec<OpenDoc> {
+        std.sync.Mutex.with(state) { mut st =>
+            let out: Vec<OpenDoc> = []
+            for d in st.docs { out.push(d.clone()) }
+            out
+        }
+    }
+
+    fn get_doc(doc_id: str) -> Option<OpenDoc> {
+        std.sync.Mutex.with(state) { mut st =>
+            if st.find_index(doc_id) is .Some(i) { .Some(st.docs[i].clone()) } else { .None }
+        }
+    }
+
+    fn set_path(doc_id: str, path: str) -> bool {
+        std.sync.Mutex.with(state) { mut st =>
+            if st.find_index(doc_id) is .Some(i) {
+                st.docs[i].path = path.clone()
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    fn close_doc(doc_id: str) -> bool {
+        std.sync.Mutex.with(state) { mut st =>
+            let next: Vec<OpenDoc> = []
+            let removed = false
+            for d in st.docs {
+                if d.id == doc_id { removed = true } else { next.push(d.clone()) }
+            }
+            st.docs = move next
+            removed
+        }
+    }
+
+    fn undo_doc(doc_id: str, redo: bool) -> Option<OpenDoc> {
+        std.sync.Mutex.with(state) { mut st =>
+            let .Some(i) = st.find_index(doc_id) else { return .None }
+            let ok = if redo { st.docs[i].session.redo() } else { st.docs[i].session.undo() }
+            if ok { st.docs[i].version += 1 }
+            .Some(st.docs[i].clone())
+        }
+    }
+
+    fn run_json(doc_id: str, cmd: str, params_json: str) -> Option<(cad_engine.CommandReply, OpenDoc)> {
+        std.sync.Mutex.with(state) { mut st =>
+            let .Some(i) = st.find_index(doc_id) else { return .None }
+            let reply = cad_engine.execute_json(mut st.docs[i].session, cmd, params_json)
+            if reply.ok { st.docs[i].version += 1 }
+            .Some((reply, st.docs[i].clone()))
+        }
+    }
+
+    fn run_line(doc_id: str, line: str) -> Option<(cad_engine.CommandReply, OpenDoc)> {
+        std.sync.Mutex.with(state) { mut st =>
+            let .Some(i) = st.find_index(doc_id) else { return .None }
+            let reply = cad_engine.execute_line(mut st.docs[i].session, line)
+            if reply.ok { st.docs[i].version += 1 }
+            .Some((reply, st.docs[i].clone()))
+        }
+    }
+
+    fn solve_sketch(doc_id: str, sketch_index: u64) -> Option<cad_sketch.SolveReport> {
+        std.sync.Mutex.with(state) { mut st =>
+            let .Some(i) = st.find_index(doc_id) else { return .None }
+            if sketch_index >= st.docs[i].session.doc.sketches.len() { return .None }
+            let rep = st.docs[i].session.doc.sketches[sketch_index].solve(300, 1.0e-7)
+            st.docs[i].session.refresh()
+            st.docs[i].version += 1
+            .Some(rep)
+        }
+    }
+
+    fn record_call() {
+        std.sync.Mutex.with(state) { mut st => st.calls += 1 }
+    }
+
+    fn stats() -> (u64, u64, u64, u64, u64) {
+        std.sync.Mutex.with(state) { mut st =>
+            let feats: u64 = 0
+            let tris: u64 = 0
+            for d in st.docs {
+                feats += d.session.doc.features.len()
+                tris += d.session.rebuild.props.tri_count
+            }
+            (st.started_secs, st.docs.len(), feats, tris, st.calls)
+        }
+    }
+}

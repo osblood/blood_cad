@@ -1,0 +1,29 @@
+# blood_cad.model — 2D sketch, 3D solid modeling, CSG boolean, and command execution RPCs
+
+service ModelService {
+  version:     "0.1.0"
+  description: "Build and edit parametric 2D sketches and 3D solid models."
+
+  add_box(request: AddBox)                       -> FeatureResult     error: Failed
+  add_cylinder(request: AddCylinder)             -> FeatureResult     error: Failed
+  add_sphere(request: AddSphere)                 -> FeatureResult     error: Failed
+  add_cone(request: AddCone)                     -> FeatureResult     error: Failed
+  add_torus(request: AddTorus)                   -> FeatureResult     error: Failed
+  add_chamfer_box(request: AddChamferBox)        -> FeatureResult     error: Failed
+  sketch_rect(request: SketchRect)               -> FeatureResult     error: Failed
+  sketch_circle(request: SketchCircle)           -> FeatureResult     error: Failed
+  sketch_polygon(request: SketchPolygon)         -> FeatureResult     error: Failed
+  sketch_solve(request: SketchSolveReq)          -> SketchSolveResult error: Failed
+  extrude(request: ExtrudeReq)                   -> FeatureResult     error: Failed
+  revolve(request: RevolveReq)                   -> FeatureResult     error: Failed
+  boolean_op(request: BooleanReq)                -> FeatureResult     error: Failed
+  transform(request: TransformReq)               -> FeatureResult     error: Failed
+  mirror(request: MirrorReq)                     -> FeatureResult     error: Failed
+  linear_pattern(request: LinearPatternReq)      -> FeatureResult     error: Failed
+  circular_pattern(request: CircularPatternReq)  -> FeatureResult     error: Failed
+  shell(request: ShellReq)                       -> FeatureResult     error: Failed
+  feature_suppress(request: FeatureTarget)       -> FeatureResult     error: Failed
+  feature_delete(request: FeatureTarget)         -> bool              error: Failed
+  run_command(request: RunCommandReq)            -> CommandResult     error: Failed
+  list_commands()                                -> [CommandMeta]     error: Failed @readonly
+}

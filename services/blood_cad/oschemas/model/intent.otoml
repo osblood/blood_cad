@@ -1,0 +1,15 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "blood_cad"
+domain  = "model"
+summary = "Add 3D primitives, author and solve 2D parametric sketches, extrude/revolve profiles, apply CSG booleans and patterns, and run CAD commands."
+
+purposes = [
+  "add a box, cylinder, sphere, cone, torus, or chamfered box",
+  "create and solve a 2D sketch rectangle, circle, or polygon",
+  "extrude or revolve a 2D sketch into a 3D solid",
+  "apply boolean union, subtract, or intersect to solid features",
+  "transform, mirror, pattern, or shell an existing 3D solid",
+  "execute CADCraft-style command lines or JSON commands",
+]

@@ -1,13 +1,14 @@
 /// Headless CLI subcommands for `hcad`: info, new, build, export, render, measure, run, and commands.
-namespace hcad
-
-priv const VERSION: str = "0.1.0"
+namespace cad_server
 
 priv const CLI_HELP: str = """
-hcad — Blood CAD (native parametric 2D/3D CAD desktop app and CLI)
+hcad — Blood CAD (headless binary RPC daemon and parametric 2D/3D CAD CLI)
 
 Usage:
-  hcad                                    Open native GPU 3D CAD desktop window
+  hcad --server [NAME]                    Run headless binary RPC daemon on rpc_bin.sock
+  hcad --start | --stop | --restart       Manage daemon via hero_proc (or screen)
+  hcad --status | --logs | --health       Check daemon status, logs, or health
+  hcad --meta | --version | --help        Inspect embedded OSchema metadata, version, or help
   hcad info <file>                        Inspect .bcad, .stl, .obj, or .dxf file
   hcad new <out.bcad> [--sample NAME]     Create a new project (samples: bracket|flange|sketch)
   hcad build <in.bcad> [--out FILE]       Rebuild feature tree and report mass properties
@@ -16,10 +17,7 @@ Usage:
   hcad measure <file> [--json]            Measure volume, surface area, centroid, and bounds
   hcad run [OPTIONS]                      Execute commands/scripts headlessly and save/export/render
   hcad commands [--json]                  List all registered engine commands
-  hcad --scene NAME --snap OUT.png        Capture headless PoraUI desktop snapshot
-  hcad --list-scenes                      List available capture scenes
-  hcad --debug [NAME]                     Launch live debuggable window (blood-ui-mcp)
-  hcad --help | --version                 Show help or version
+  (Launch the native GPU desktop workbench with `hcad_ui`.)
 
 Export / Render options:
   --ascii                                 Write ASCII STL instead of binary STL
@@ -171,16 +169,12 @@ priv fn write_render_png(
     std.sys.Fs.write(out_path, png) catch { _ => fail cad_io.IoErr { why: "Failed to write PNG '$out_path'" } }
 }
 
-/// Dispatch CLI subcommands. Returns `.Some(exit_code)` when handled, or `.None` to launch GUI.
+/// Dispatch CLI subcommands. Returns `.Some(exit_code)` when handled, or `.None` for standard daemon flags.
 pub fn dispatch_cli(args: Vec<str>) -> Option<u8> needs { std.sys.Fs, std.sys.Stdio } {
     if args.is_empty() { return .None }
     let sub = args[0]
-    if sub == "--help" || sub == "-h" || sub == "help" {
+    if sub == "help" {
         println(CLI_HELP)
-        return .Some(0)
-    }
-    if sub == "--version" || sub == "-V" || sub == "version" {
-        println("hcad $VERSION")
         return .Some(0)
     }
     match sub {

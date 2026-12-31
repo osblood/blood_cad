@@ -1,0 +1,202 @@
+# blood_cad.model — parametric 2D sketching and 3D solid modeling request/response types
+
+BoolKind = "union" | "subtract" | "intersect"
+
+MirrorPlane = "x" | "y" | "z"
+
+FeatureResult = {
+  document_id: str
+  feature_id:  u64
+  version:     u64
+  tri_count:   u64
+  volume:      f64
+  message:     str
+}
+
+AddBox = {
+  document_id: str
+  w:           f64
+  d:           f64
+  h:           f64
+  centered?:   bool
+  name?:       str
+}
+
+AddCylinder = {
+  document_id: str
+  radius:      f64
+  height:      f64
+  segments?:   u64
+  centered?:   bool
+  name?:       str
+}
+
+AddSphere = {
+  document_id: str
+  radius:      f64
+  rings?:      u64
+  segments?:   u64
+  name?:       str
+}
+
+AddCone = {
+  document_id:   str
+  radius_bottom: f64
+  radius_top?:   f64
+  height:        f64
+  segments?:     u64
+  centered?:     bool
+  name?:         str
+}
+
+AddTorus = {
+  document_id:  str
+  major_radius: f64
+  minor_radius: f64
+  major_segs?:  u64
+  minor_segs?:  u64
+  name?:        str
+}
+
+AddChamferBox = {
+  document_id: str
+  w:           f64
+  d:           f64
+  h:           f64
+  bevel:       f64
+  centered?:   bool
+  name?:       str
+}
+
+SketchRect = {
+  document_id: str
+  w:           f64
+  h:           f64
+  x?:          f64
+  y?:          f64
+  name?:       str
+}
+
+SketchCircle = {
+  document_id: str
+  radius:      f64
+  cx?:         f64
+  cy?:         f64
+  name?:       str
+}
+
+SketchPolygon = {
+  document_id: str
+  sides:       u64
+  radius:      f64
+  cx?:         f64
+  cy?:         f64
+  name?:       str
+}
+
+SketchSolveReq = {
+  document_id:  str
+  sketch_index: u64
+}
+
+SketchSolveResult = {
+  converged:    bool
+  iterations:   u64
+  max_residual: f64
+  dof:          i64
+}
+
+ExtrudeReq = {
+  document_id:  str
+  sketch_index: u64
+  depth:        f64
+  name?:        str
+}
+
+RevolveReq = {
+  document_id:  str
+  sketch_index: u64
+  angle_deg?:   f64
+  segments?:    u64
+  name?:        str
+}
+
+BooleanReq = {
+  document_id: str
+  op:          BoolKind
+  target_id:   u64
+  tool_id:     u64
+  name?:       str
+}
+
+TransformReq = {
+  document_id: str
+  target_id:   u64
+  tx?:         f64
+  ty?:         f64
+  tz?:         f64
+  rx?:         f64
+  ry?:         f64
+  rz?:         f64
+  sx?:         f64
+  sy?:         f64
+  sz?:         f64
+  name?:       str
+}
+
+MirrorReq = {
+  document_id: str
+  target_id:   u64
+  axis:        MirrorPlane
+  offset?:     f64
+  name?:       str
+}
+
+LinearPatternReq = {
+  document_id: str
+  target_id:   u64
+  count:       u64
+  dx:          f64
+  dy?:         f64
+  dz?:         f64
+  name?:       str
+}
+
+CircularPatternReq = {
+  document_id: str
+  target_id:   u64
+  count:       u64
+  angle_deg?:  f64
+  name?:       str
+}
+
+ShellReq = {
+  document_id: str
+  target_id:   u64
+  thickness:   f64
+  name?:       str
+}
+
+FeatureTarget = {
+  document_id: str
+  feature_id:  u64
+}
+
+RunCommandReq = {
+  document_id: str
+  command:     str
+}
+
+CommandResult = {
+  ok:          bool
+  message:     str
+  feature_id?: u64
+  data_json:   str
+}
+
+CommandMeta = {
+  id:       str
+  category: str
+  summary:  str
+  params:   str
+}

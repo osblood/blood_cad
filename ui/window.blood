@@ -1,5 +1,5 @@
 /// Native GPU desktop CAD workbench built on PoraUI (`poraui.*`) with 3D viewport, feature tree, and inspector.
-namespace hcad
+namespace hcad_ui
 
 /// Named capture scenes for `poraui.capture` (`--scene` / `--snap`) and hostless tests.
 pub const SCENES: [str; 5] = ["part", "empty", "sketch", "wireframe", "flange"]

@@ -7,7 +7,8 @@ Blood CAD follows the standard Hero Blood workspace layout: all reusable CAD fun
 Each library depends only on lower layers, keeping the mathematical kernel independent of UI and operating-system capabilities.
 
 ```text
-app (hcad: PoraUI desktop window + CLI + poraui.capture + ui_debug)
+server (hcad: headless OSchema binary RPC daemon + CLI — zero GUI/GPU deps)
+ui     (hcad_ui: native GPU PoraUI desktop workbench + poraui.capture + ui_debug)
  └── cad_engine  (CadSession, JSON command registry, command-line interpreter)
       ├── cad_io      (STL, OBJ, DXF, STEP AP214, SVG, .bcad JSON codecs)
       ├── cad_render  (Orbit Camera, z-buffered RGBA8 rasterizer, PNG, GPU canvas projection)

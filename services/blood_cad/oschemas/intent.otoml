@@ -1,0 +1,14 @@
+O:
+format  = "hero.intent/1"
+level   = "module"
+module  = "blood_cad"
+summary = "Parametric 2D/3D CAD modeling, constraint sketching, CSG booleans, mass properties, rendering, and CAD file export."
+
+purposes = [
+  "create a 3D parametric CAD part",
+  "build a 2D constrained sketch and extrude or revolve it",
+  "apply CSG boolean union, subtract, or intersect on 3D solids",
+  "measure exact volume, surface area, centroid, and bounding box",
+  "export a 3D part to STL, OBJ, STEP, DXF, or SVG",
+  "render a shaded or wireframe 3D PNG preview headlessly",
+]

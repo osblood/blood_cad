@@ -1,0 +1,16 @@
+/// `hcad`: Headless Blood CAD binary RPC server (--server) and CLI. Zero UI or GPU dependencies.
+Package {
+    name: "cad_server"
+    entry: "cad_server.main"
+    ffi: Ffi { symbols: ["hero_carried_*"], common: Link { c_sources: ["gen/carried.c"], include_dirs: ["gen"] } }
+    deps: [
+        Dep { name: "cad_math", source: .Path { path: "../lib/cad_math" } }
+        Dep { name: "cad_sketch", source: .Path { path: "../lib/cad_sketch" } }
+        Dep { name: "cad_kernel", source: .Path { path: "../lib/cad_kernel" } }
+        Dep { name: "cad_render", source: .Path { path: "../lib/cad_render" } }
+        Dep { name: "cad_io", source: .Path { path: "../lib/cad_io" } }
+        Dep { name: "cad_engine", source: .Path { path: "../lib/cad_engine" } }
+        Dep { name: "rpcbin" }
+        Dep { name: "command_line" }
+    ]
+}

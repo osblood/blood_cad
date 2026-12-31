@@ -1,0 +1,110 @@
+/// `hcad`: Headless Blood CAD binary RPC server (`--server`) and CLI. Zero GUI/GPU dependencies.
+namespace cad_server
+
+priv const ABOUT_LINE: str = "Headless parametric 2D/3D CAD binary RPC service and CLI in Blood"
+
+priv const OWN_HELP: str = "
+  --server [NAME]      run the headless binary RPC daemon (default socket: blood_cad)
+  new <out.bcad>       create a new parametric part (--sample bracket|flange|sketch)
+  info <file>          inspect .bcad, .stl, .obj, or .dxf file
+  build <in.bcad>      rebuild feature tree (--out FILE)
+  export <in> <out>    export to .stl, .obj, .step, .dxf, or .svg
+  render <in> <png>    render 3D preview PNG headlessly
+  measure <file>       compute exact volume, area, centroid, and bounds (--json)
+  run [OPTS]           execute CAD commands/scripts headlessly
+  commands [--json]    list all registered CAD engine commands
+"
+
+priv fn about(carried: rpcbin.Carried) -> command_line.About {
+    command_line.About {
+        name: SERVICE_NAME
+        version: VERSION
+        line: ABOUT_LINE
+        commit: COMMIT
+        own: OWN_HELP
+        serves: true
+        carried: carried.clone()
+        window: false
+    }
+}
+
+/// Every OSchema domain wired to its live Blood implementation layer.
+pub bundle AllDomains = {
+    cad_server.document.DocumentApi.Live,
+    cad_server.model.ModelApi.Live,
+    cad_server.export.ExportApi.Live,
+    cad_server.system.SystemApi.Live,
+}
+
+/// Binary RPC dispatch handler for all `blood_cad` domains.
+priv layer RpcHandler: rpcbin.Handler needs { Workspace, std.sys.Clock, std.sys.Fs } {
+    fn run(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> fails { rpcbin.Fault, rpcbin.Malformed } {
+        Workspace.record_call()
+        provide { rpcbin.Caller.Is(who) } {
+            provide { AllDomains } { rpc_dispatch(index, who, params)? }
+        }
+    }
+    fn follow(index: u64, who: rpcbin.SessionInfo, query: rpcbin.Query) -> rpcbin.Follow fails { rpcbin.Fault, rpcbin.Malformed } {
+        provide { rpcbin.Caller.Is(who) } {
+            provide { AllDomains } { rpc_follow(index, who, query)? }
+        }
+    }
+}
+
+/// Listen on `server.path` (`rpc_bin.sock`) until SIGTERM/SIGINT, then remove the socket cleanly.
+priv fn listen_with(server: rpcbin.Server, state: std.sync.Mutex<WorkspaceState>, watch: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+{
+    let bus = rpcbin.Bus.new()
+    defer rpcbin.Bus.close(move bus)
+    provide { Workspace.In(state) } {
+        provide { RpcHandler } {
+            rpcbin.serve_until_told(server, bus, watch)
+        }
+    }
+}
+
+priv fn serve_as(service_name: str, about_info: command_line.About) -> u8
+    needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+{
+    // Open stop signals before any task fork so SIGTERM/SIGINT always clean up rpc_bin.sock.
+    let watch = rpcbin.stop_signals() catch { e => {
+        std.sys.Stdio.eprintln("$service_name: signals: ${e.kind}")
+        return 1
+    } }
+    defer { std.sys.Signals.close(move watch) ?? () }
+
+    let server = rpcbin.Server {
+        path: rpcbin.socket_of(service_name)
+        router: rpcbin.router()
+        service: service_name.clone()
+        version: VERSION
+        commit: about_info.commit_bytes()
+        methods: rpc_methods(service_name)
+        carried: about_info.carried.clone()
+    }
+    let state = std.sync.Mutex.new(WorkspaceState.new(now_secs()))
+    defer { let _ = std.sync.Mutex.into_inner(move state) }
+    listen_with(server, state, watch)
+}
+
+/// Main entry point for headless `hcad`: standard Hero service commands, `--server`, and CLI subcommands.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        let about_info = about(provide { Inside } { carried() })
+        // Standard Hero service commands (--start, --stop, --status, --logs, --health, --meta, --version, --help).
+        if command_line.standard(about_info, args) is .Some(code) { return code }
+        if args[0] == "--server" {
+            if args.len() == 1 {
+                return provide { std.sys.Signals.Live } { serve_as(SERVICE_NAME, about_info) }
+            }
+            if args.len() == 2 && command_line.is_name(args[1]) {
+                return provide { std.sys.Signals.Live } { serve_as(args[1], about_info) }
+            }
+            return command_line.wrong_command(SERVICE_NAME)
+        }
+        if dispatch_cli(args) is .Some(code) { return code }
+        command_line.wrong_command(SERVICE_NAME)
+    }
+}

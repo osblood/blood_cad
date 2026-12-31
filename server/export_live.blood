@@ -1,0 +1,122 @@
+/// Live implementation of the `blood_cad.export` OSchema RPC domain.
+namespace cad_server.export
+
+priv fn fail_export(kind: FailedKind, detail: str) -> rpcbin.Fault {
+    let payload = std.json.encode(Failed { kind, detail: detail.clone() })
+    rpcbin.declared(0, detail, .Some(payload))
+}
+
+priv fn to_preset(p: std.Option<ViewPreset>) -> cad_render.ViewPreset {
+    match p ?? .Iso {
+        .Iso => .Iso
+        .Front => .Front
+        .Back => .Back
+        .Top => .Top
+        .Bottom => .Bottom
+        .Left => .Left
+        .Right => .Right
+    }
+}
+
+priv fn to_mode(m: std.Option<DisplayMode>) -> cad_render.DisplayMode {
+    match m ?? .Edges {
+        .Shaded => .Shaded
+        .Edges => .ShadedEdges
+        .Wireframe => .Wireframe
+        .Xray => .XRay
+        .Gooch => .Gooch
+    }
+}
+
+priv fn to_theme(t: std.Option<RenderTheme>) -> cad_render.RenderTheme {
+    match t ?? .Dark {
+        .Dark => .Dark
+        .Light => .Light
+    }
+}
+
+priv fn resolve_format(path: str, explicit: std.Option<ExportFormat>) -> ExportFormat fails { rpcbin.Fault } {
+    if explicit is .Some(f) { return f }
+    match cad_io.detect_format(path) {
+        .Stl => .Stl
+        .Obj => .Obj
+        .Step => .Step
+        .Dxf => .Dxf
+        .Svg => .Svg
+        .Bcad => .Bcad
+        _ => fail fail_export(.Format, "cannot infer export format from '$path'")
+    }
+}
+
+priv fn format_text_for(d: cad_server.OpenDoc, fmt: ExportFormat, preset: cad_render.ViewPreset) -> str {
+    let doc = d.session.doc
+    let res = d.session.rebuild
+    match fmt {
+        .Stl | .StlAscii => cad_io.write_stl_ascii(res.combined, doc.name)
+        .Obj => cad_io.write_obj(res.combined, doc.name)
+        .Step => cad_io.write_step(res.combined, doc.name)
+        .Dxf => if doc.sketches.len() > 0 { cad_io.write_dxf_sketch(doc.sketches[0]) } else { cad_io.write_dxf_mesh_xy(res.combined) }
+        .Svg => {
+            let cam = cad_render.Camera.from_preset(preset, 100.0, res.props.bounds.center())
+            cam.fit_bounds(res.props.bounds)
+            cad_io.write_svg_view(res.bodies, doc.sketches, cam, 800.0, 600.0, doc.name)
+        }
+        .Bcad => cad_io.write_project_json(doc)
+    }
+}
+
+pub layer ExportApi.Live: ExportApi needs { cad_server.Workspace, rpcbin.Caller, std.sys.Fs } {
+    fn export_file(request: ExportFileReq) -> ExportFileResult fails { rpcbin.Fault } {
+        cad_server.require_caller()?
+        let .Some(d) = cad_server.Workspace.get_doc(request.document_id) else {
+            fail fail_export(.NotOpen, "document '${request.document_id}' is not open")
+        }
+        let fmt = resolve_format(request.path, request.format)?
+        let tris = d.session.rebuild.props.tri_count
+        let byte_len: u64 = if fmt == .Stl {
+            let bytes = cad_io.write_stl_binary(d.session.rebuild.combined, d.session.doc.name)
+            let n = bytes.len()
+            std.sys.Fs.write(request.path, bytes) catch {
+                std.sys.IoError { kind, .. } => fail fail_export(.Io, "failed to write '${request.path}': $kind")
+            }
+            n
+        } else {
+            let text = format_text_for(d, fmt, to_preset(request.r#view))
+            let n = text.len()
+            std.sys.write_text(request.path, text) catch {
+                std.sys.IoError { kind, .. } => fail fail_export(.Io, "failed to write '${request.path}': $kind")
+            }
+            n
+        }
+        ExportFileResult { path: request.path.clone(), format: fmt, bytes: byte_len, tri_count: tris }
+    }
+
+    fn export_text(request: ExportTextReq) -> str fails { rpcbin.Fault } {
+        cad_server.require_caller()?
+        let .Some(d) = cad_server.Workspace.get_doc(request.document_id) else {
+            fail fail_export(.NotOpen, "document '${request.document_id}' is not open")
+        }
+        format_text_for(d, request.format, to_preset(request.r#view))
+    }
+
+    fn render_png(request: RenderImageReq) -> RenderImageResult fails { rpcbin.Fault } {
+        cad_server.require_caller()?
+        let .Some(d) = cad_server.Workspace.get_doc(request.document_id) else {
+            fail fail_export(.NotOpen, "document '${request.document_id}' is not open")
+        }
+        let w = std.num.clamp(request.width ?? 800, 16, 4096).to_u32()
+        let h = std.num.clamp(request.height ?? 600, 16, 4096).to_u32()
+        let res = d.session.rebuild
+        let cam = cad_render.Camera.from_preset(to_preset(request.r#view), 100.0, res.props.bounds.center())
+        cam.fit_bounds(res.props.bounds)
+        let fb = cad_render.render_viewport(res.bodies, d.session.doc.sketches, cam, to_mode(request.mode), to_theme(request.theme), w, h)
+        let png = fb.to_png() catch {
+            e => fail fail_export(.Render, "PNG encode failed: $e")
+        }
+        let n = png.len()
+        std.sys.Fs.write(request.path, png) catch {
+            std.sys.IoError { kind, .. } => fail fail_export(.Io, "failed to write '${request.path}': $kind")
+        }
+        RenderImageResult { path: request.path.clone(), width: w.to_u64(), height: h.to_u64(), bytes: n }
+    }
+}

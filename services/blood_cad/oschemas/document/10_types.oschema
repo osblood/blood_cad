@@ -1,0 +1,77 @@
+# blood_cad.document — open CAD document and mass property types
+
+Vec3 = {
+  x: f64
+  y: f64
+  z: f64
+}
+
+MassProperties = {
+  volume:       f64
+  surface_area: f64
+  centroid:     Vec3
+  bounds_min:   Vec3
+  bounds_max:   Vec3
+  size:         Vec3
+  vert_count:   u64
+  tri_count:    u64
+}
+
+FeatureSummary = {
+  id:         u64
+  name:       str
+  kind:       str
+  suppressed: bool
+}
+
+SketchSummary = {
+  index:       u64
+  name:        str
+  points:      u64
+  entities:    u64
+  constraints: u64
+}
+
+DocumentInfo = {
+  document_id:   str
+  name:          str
+  units:         str
+  path:          str
+  version:       u64
+  feature_count: u64
+  sketch_count:  u64
+  body_count:    u64
+  tri_count:     u64
+  volume:        f64
+}
+
+DocumentDetails = {
+  info:     DocumentInfo
+  features: [FeatureSummary]
+  sketches: [SketchSummary]
+  props:    MassProperties
+  errors:   [str]
+}
+
+DocumentCreate = {
+  name?:   str
+  sample?: str # bracket | flange | sketch
+}
+
+DocumentOpen = {
+  path: str
+}
+
+DocumentSave = {
+  document_id: str
+  path?:       str
+}
+
+DocumentClose = {
+  document_id: str
+}
+
+DocumentUndo = {
+  document_id: str
+  redo?:       bool
+}

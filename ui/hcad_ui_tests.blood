@@ -1,5 +1,5 @@
-/// Hostless PoraUI harness tests and CLI workflow tests for `hcad`.
-namespace hcad
+/// Hostless PoraUI harness tests for `hcad_ui`.
+namespace hcad_ui
 
 fn open_scene(name: str, dark: bool) -> poraui.scene.Harness<Model, Msg> {
     let h = poraui.scene.Harness.open<Model, Msg>(scene(name, dark), 1280.0, 820.0, dark)
@@ -70,19 +70,4 @@ test "Command line bar executes CADCraft-style commands and updates inspector" {
     assert h.model.session.doc.features.len() == 1
     assert h.speak("page/shell/workspace/inspector_panel/insp_col/m_vol").contains("8000")
     assert h.model.cmd_text == ""
-}
-
-test "CLI commands work end-to-end on in-memory filesystem" {
-    provide { std.sys.MemFs, std.sys.Stdio.Null } {
-        assert dispatch_cli(["new", "/part.bcad", "--sample", "bracket"]) == .Some(0)
-        assert dispatch_cli(["build", "/part.bcad"]) == .Some(0)
-        assert dispatch_cli(["measure", "/part.bcad", "--json"]) == .Some(0)
-        assert dispatch_cli(["export", "/part.bcad", "/part.stl"]) == .Some(0)
-        assert dispatch_cli(["export", "/part.bcad", "/part.obj"]) == .Some(0)
-        assert dispatch_cli(["export", "/part.bcad", "/part.step"]) == .Some(0)
-        assert dispatch_cli(["export", "/part.bcad", "/part.svg"]) == .Some(0)
-        assert dispatch_cli(["render", "/part.bcad", "/preview.png", "--width", "120", "--height", "90"]) == .Some(0)
-        let png = std.sys.Fs.read("/preview.png")?
-        assert png.len() > 200 && png[0] == 137u8 && png[1] == 80u8
-    }
 }

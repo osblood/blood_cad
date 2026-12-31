@@ -1,0 +1,46 @@
+# blood_cad.export — CAD export and headless 3D render request/response types
+
+ExportFormat = "stl" | "stl_ascii" | "obj" | "step" | "dxf" | "svg" | "bcad"
+
+ViewPreset = "iso" | "front" | "back" | "top" | "bottom" | "left" | "right"
+
+DisplayMode = "shaded" | "edges" | "wireframe" | "xray" | "gooch"
+
+RenderTheme = "dark" | "light"
+
+ExportFileReq = {
+  document_id: str
+  path:        str
+  format?:     ExportFormat
+  view?:       ViewPreset
+}
+
+ExportTextReq = {
+  document_id: str
+  format:      ExportFormat
+  view?:       ViewPreset
+}
+
+ExportFileResult = {
+  path:      str
+  format:    ExportFormat
+  bytes:     u64
+  tri_count: u64
+}
+
+RenderImageReq = {
+  document_id: str
+  path:        str
+  width?:      u64
+  height?:     u64
+  view?:       ViewPreset
+  mode?:       DisplayMode
+  theme?:      RenderTheme
+}
+
+RenderImageResult = {
+  path:   str
+  width:  u64
+  height: u64
+  bytes:  u64
+}
