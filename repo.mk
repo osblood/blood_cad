@@ -1,40 +1,45 @@
-# blood_cad: headless binary RPC daemon + CLI (`hcad`, in server/) and desktop GPU window (`hcad_ui`, in ui/).
+# blood_cad: headless binary RPC daemon + CLI (`hcad`, server/) and native GPU PoraUI window (`hcad_ui`, ui/).
 NAME     = hcad
 CONTRACT = blood_cad
 DIR      = server
 PKG      = cad_server
-
-UI_HOME  ?= $(HOME)/.local/blood-ui
+UI_HOME ?= $(if $(wildcard $(HOME)/.local/blood-ui-0.0.28),$(HOME)/.local/blood-ui-0.0.28,$(HOME)/.local/blood-ui)
 OWN_LIBS := $(addprefix lib/,$(shell cat lib.own))
 
-##@ Desktop Window (ui/ -> hcad_ui)
-.PHONY: ui app install-ui ui-run snap test-libs test-app docs-check docs-build
-ui: libs ## Build the native GPU desktop CAD window (target/hcad_ui)
+##@ Desktop Window (ui/)
+.PHONY: ui app install-ui ui-run run-ui test-libs test-server test-app snap docs-check docs-build
+ui: libs ## Build the native GPU desktop window in target/hcad_ui
 	@mkdir -p target
 	@$(BLOOD_LIB)/scripts/build_window.py hcad_ui.main target/hcad_ui.new && mv -f target/hcad_ui.new target/hcad_ui
 
-# Build farm runs `release` and then `app`.
+# The build farm runs `release` and then `app`, collecting target/hcad and target/hcad_ui.
 app: ui
 
 install-ui: ui ## Build and install hcad_ui into ~/hero/bin
 	@mkdir -p $(BIN) && cp target/hcad_ui $(BIN)/hcad_ui.new && mv -f $(BIN)/hcad_ui.new $(BIN)/hcad_ui
 
-# `make install` installs both hcad (headless server + CLI) and hcad_ui (desktop window).
+# `make install` builds and installs both hcad (backend) and hcad_ui (frontend).
 install: install-ui
 
-ui-run: ui ## Build and launch the Blood CAD desktop window
+ui-run: ui ## Launch the desktop Blood CAD window
 	@exec $(wildcard $(UI_HOME)/bin/ui-run) target/hcad_ui
 
+# `make run` builds and installs both front and back, restarts the backend, and opens the UI window.
+run: run-ui
+run-ui: install ## Build front & back, restart hcad, and open hcad_ui
+	@$(BIN)/$(NAME) --restart || true
+	@exec $(wildcard $(UI_HOME)/bin/ui-run) $(BIN)/hcad_ui
+
 ##@ Verification & Docs
-.PHONY: ui app install-ui ui-run snap test-libs test-server test-app docs-check docs-build
 test-libs: libs ## Run unit tests for all own CAD libraries
 	@$(BLOOD) test --guard $(OWN_LIBS)
 
 test-server: gen ## Run OSchema RPC and headless CLI tests for server/
 	@$(BLOOD) test --guard server
 
-test-app: libs ## Run hostless PoraUI harness tests for hcad_ui
-	@$(BLOOD) test --guard ui
+test-app: ui ## Run hostless PoraUI harness tests for hcad_ui
+	@if [ "$$(uname -s)" = Darwin ]; then $(BLOOD) test --guard ui; \
+	else cd "target/window-$$(sed -n 's/.*toolchain: *"\([^"]*\)".*/\1/p' workspace.blood)" && $(BLOOD) test --guard ui; fi
 
 snap: ui ## Capture headless PNG screenshots of key CAD scenes into target/snaps/
 	@mkdir -p target/snaps
