@@ -1,0 +1,325 @@
+/// Pure-Blood arena-backed BSP-tree CSG boolean engine (Union, Subtract, Intersect).
+namespace cad_kernel
+
+priv const CSG_EPS: f64 = 1.0e-5
+
+/// Supported 3D boolean set operations.
+@derive(Copy, Eq, std.Json)
+pub enum BoolOp {
+    Union
+    Subtract
+    Intersect
+}
+
+priv struct CsgPoly {
+    verts: Vec<cad_math.Vec3>
+    plane: cad_math.Plane
+}
+
+priv fn CsgPoly.from_verts(move verts: Vec<cad_math.Vec3>) -> Option<CsgPoly> {
+    if verts.len() < 3 { return .None }
+    let .Some(plane) = cad_math.Plane.from_points(verts[0], verts[1], verts[2]) else { return .None }
+    .Some(CsgPoly { verts, plane })
+}
+
+priv fn CsgPoly.flip(p: CsgPoly) -> CsgPoly {
+    let rev: Vec<cad_math.Vec3> = []
+    let n = p.verts.len()
+    for i in 0..n { rev.push(p.verts[n - 1 - i]) }
+    CsgPoly { verts: move rev, plane: p.plane.flip() }
+}
+
+priv fn classify_point(plane: cad_math.Plane, p: cad_math.Vec3) -> u8 {
+    let d = plane.distance(p)
+    if d < -CSG_EPS { 2u8 } // BACK
+    else if d > CSG_EPS { 1u8 } // FRONT
+    else { 0u8 } // COPLANAR
+}
+
+priv fn split_polygon(
+    plane: cad_math.Plane,
+    poly: CsgPoly,
+    mut coplanar_front: Vec<CsgPoly>,
+    mut coplanar_back: Vec<CsgPoly>,
+    mut front: Vec<CsgPoly>,
+    mut back: Vec<CsgPoly>,
+) {
+    let ptype: u8 = 0
+    let types: Vec<u8> = []
+    for v in poly.verts {
+        let t = classify_point(plane, v)
+        ptype = ptype | t
+        types.push(t)
+    }
+    if ptype == 0 {
+        if plane.normal.dot(poly.plane.normal) > 0.0 {
+            coplanar_front.push(poly.clone())
+        } else {
+            coplanar_back.push(poly.clone())
+        }
+    } else if ptype == 1 {
+        front.push(poly.clone())
+    } else if ptype == 2 {
+        back.push(poly.clone())
+    } else {
+        // SPANNING (3)
+        let f: Vec<cad_math.Vec3> = []
+        let b: Vec<cad_math.Vec3> = []
+        let n = poly.verts.len()
+        for i in 0..n {
+            let j = (i + 1) % n
+            let ti = types[i]
+            let tj = types[j]
+            let vi = poly.verts[i]
+            let vj = poly.verts[j]
+            if ti != 2 { f.push(vi) }
+            if ti != 1 { b.push(vi) }
+            if (ti | tj) == 3 {
+                let denom = plane.normal.dot(vj.sub(vi))
+                if std.f64.abs(denom) > cad_math.EPS {
+                    let t = (plane.w - plane.normal.dot(vi)) / denom
+                    let mid = vi.lerp(vj, std.f64.clamp(t, 0.0, 1.0))
+                    f.push(mid)
+                    b.push(mid)
+                }
+            }
+        }
+        if f.len() >= 3 {
+            if CsgPoly.from_verts(move f) is .Some(fp) { front.push(move fp) }
+        }
+        if b.len() >= 3 {
+            if CsgPoly.from_verts(move b) is .Some(bp) { back.push(move bp) }
+        }
+    }
+}
+
+priv struct BspNode {
+    plane: Option<cad_math.Plane> = .None
+    front: Option<u64> = .None
+    back: Option<u64> = .None
+    polys: Vec<CsgPoly> = []
+}
+
+priv struct BspTree {
+    nodes: Vec<BspNode> = []
+    root: Option<u64> = .None
+}
+
+priv fn BspTree.new() -> BspTree { BspTree {} }
+
+priv fn BspTree.alloc(mut t: BspTree) -> u64 {
+    let id = t.nodes.len()
+    t.nodes.push(BspNode {})
+    id
+}
+
+priv fn BspTree.build_into(mut t: BspTree, node_id: u64, polys: Vec<CsgPoly>, depth: u64) {
+    if polys.is_empty() { return }
+    let plane = if t.nodes[node_id].plane is .Some(p) {
+        p
+    } else {
+        let p = polys[0].plane
+        t.nodes[node_id].plane = .Some(p)
+        p
+    }
+    if depth >= 64 {
+        for p in polys { t.nodes[node_id].polys.push(p.clone()) }
+        return
+    }
+    let front: Vec<CsgPoly> = []
+    let back: Vec<CsgPoly> = []
+    let cf: Vec<CsgPoly> = []
+    let cb: Vec<CsgPoly> = []
+    for p in polys {
+        split_polygon(plane, p, mut cf, mut cb, mut front, mut back)
+    }
+    for p in cf { t.nodes[node_id].polys.push(p.clone()) }
+    for p in cb { t.nodes[node_id].polys.push(p.clone()) }
+    if !front.is_empty() {
+        let fid = if t.nodes[node_id].front is .Some(id) {
+            id
+        } else {
+            let id = t.alloc()
+            t.nodes[node_id].front = .Some(id)
+            id
+        }
+        t.build_into(fid, front, depth + 1)
+    }
+    if !back.is_empty() {
+        let bid = if t.nodes[node_id].back is .Some(id) {
+            id
+        } else {
+            let id = t.alloc()
+            t.nodes[node_id].back = .Some(id)
+            id
+        }
+        t.build_into(bid, back, depth + 1)
+    }
+}
+
+priv fn BspTree.build(mut t: BspTree, polys: Vec<CsgPoly>) {
+    if polys.is_empty() { return }
+    let rid = if t.root is .Some(id) {
+        id
+    } else {
+        let id = t.alloc()
+        t.root = .Some(id)
+        id
+    }
+    t.build_into(rid, polys, 0)
+}
+
+priv fn BspTree.invert_node(mut t: BspTree, node_id: u64) {
+    let flipped: Vec<CsgPoly> = []
+    for p in t.nodes[node_id].polys { flipped.push(p.flip()) }
+    t.nodes[node_id].polys = move flipped
+    if t.nodes[node_id].plane is .Some(pl) {
+        t.nodes[node_id].plane = .Some(pl.flip())
+    }
+    let old_front = t.nodes[node_id].front
+    let old_back = t.nodes[node_id].back
+    t.nodes[node_id].front = old_back
+    t.nodes[node_id].back = old_front
+    if old_front is .Some(id) { t.invert_node(id) }
+    if old_back is .Some(id) { t.invert_node(id) }
+}
+
+priv fn BspTree.invert(mut t: BspTree) {
+    if t.root is .Some(id) { t.invert_node(id) }
+}
+
+priv fn BspTree.clip_polys_node(t: BspTree, node_id: u64, polys: Vec<CsgPoly>) -> Vec<CsgPoly> {
+    let .Some(plane) = t.nodes[node_id].plane else { return polys.clone() }
+    let front: Vec<CsgPoly> = []
+    let back: Vec<CsgPoly> = []
+    let cf: Vec<CsgPoly> = []
+    let cb: Vec<CsgPoly> = []
+    for p in polys {
+        split_polygon(plane, p, mut cf, mut cb, mut front, mut back)
+    }
+    for p in cf { front.push(p.clone()) }
+    for p in cb { back.push(p.clone()) }
+    let f_out = if t.nodes[node_id].front is .Some(fid) {
+        t.clip_polys_node(fid, front)
+    } else {
+        front
+    }
+    let b_out = if t.nodes[node_id].back is .Some(bid) {
+        t.clip_polys_node(bid, back)
+    } else {
+        []
+    }
+    for p in b_out { f_out.push(p.clone()) }
+    f_out
+}
+
+priv fn BspTree.clip_to_node(mut t: BspTree, node_id: u64, other: BspTree) {
+    if other.root is .Some(oroot) {
+        let cur = t.nodes[node_id].polys.clone()
+        t.nodes[node_id].polys = other.clip_polys_node(oroot, cur)
+    }
+    if t.nodes[node_id].front is .Some(fid) { t.clip_to_node(fid, other) }
+    if t.nodes[node_id].back is .Some(bid) { t.clip_to_node(bid, other) }
+}
+
+priv fn BspTree.clip_to(mut t: BspTree, other: BspTree) {
+    if t.root is .Some(id) { t.clip_to_node(id, other) }
+}
+
+priv fn BspTree.collect_node(t: BspTree, node_id: u64, mut out: Vec<CsgPoly>) {
+    for p in t.nodes[node_id].polys { out.push(p.clone()) }
+    if t.nodes[node_id].front is .Some(fid) { t.collect_node(fid, mut out) }
+    if t.nodes[node_id].back is .Some(bid) { t.collect_node(bid, mut out) }
+}
+
+priv fn BspTree.all_polys(t: BspTree) -> Vec<CsgPoly> {
+    let out: Vec<CsgPoly> = []
+    if t.root is .Some(id) { t.collect_node(id, mut out) }
+    out
+}
+
+priv fn mesh_to_polys(m: cad_math.TriMesh) -> Vec<CsgPoly> {
+    let out: Vec<CsgPoly> = []
+    for t in m.tris {
+        let vs: Vec<cad_math.Vec3> = [m.verts[t.a], m.verts[t.b], m.verts[t.c]]
+        if CsgPoly.from_verts(move vs) is .Some(p) { out.push(move p) }
+    }
+    out
+}
+
+priv fn polys_to_mesh(polys: Vec<CsgPoly>) -> cad_math.TriMesh {
+    let m = cad_math.TriMesh.new()
+    for p in polys {
+        if p.verts.len() < 3 { continue }
+        let base = m.add_vert(p.verts[0])
+        let prev = m.add_vert(p.verts[1])
+        for i in 2..p.verts.len() {
+            let cur = m.add_vert(p.verts[i])
+            m.add_tri(base, prev, cur)
+            prev = cur
+        }
+    }
+    m
+}
+
+/// Compute the CSG boolean union (`A ∪ B`) of two closed meshes.
+pub fn bool_union(a_mesh: cad_math.TriMesh, b_mesh: cad_math.TriMesh) -> cad_math.TriMesh {
+    if a_mesh.is_empty() { return b_mesh.clone() }
+    if b_mesh.is_empty() { return a_mesh.clone() }
+    let a = BspTree.new()
+    let b = BspTree.new()
+    a.build(mesh_to_polys(a_mesh))
+    b.build(mesh_to_polys(b_mesh))
+    a.clip_to(b)
+    b.clip_to(a)
+    b.invert()
+    b.clip_to(a)
+    b.invert()
+    a.build(b.all_polys())
+    polys_to_mesh(a.all_polys())
+}
+
+/// Compute the CSG boolean difference (`A \ B`) of two closed meshes.
+pub fn bool_subtract(a_mesh: cad_math.TriMesh, b_mesh: cad_math.TriMesh) -> cad_math.TriMesh {
+    if a_mesh.is_empty() { return cad_math.TriMesh.new() }
+    if b_mesh.is_empty() { return a_mesh.clone() }
+    let a = BspTree.new()
+    let b = BspTree.new()
+    a.build(mesh_to_polys(a_mesh))
+    b.build(mesh_to_polys(b_mesh))
+    a.invert()
+    a.clip_to(b)
+    b.clip_to(a)
+    b.invert()
+    b.clip_to(a)
+    b.invert()
+    a.build(b.all_polys())
+    a.invert()
+    polys_to_mesh(a.all_polys())
+}
+
+/// Compute the CSG boolean intersection (`A ∩ B`) of two closed meshes.
+pub fn bool_intersect(a_mesh: cad_math.TriMesh, b_mesh: cad_math.TriMesh) -> cad_math.TriMesh {
+    if a_mesh.is_empty() || b_mesh.is_empty() { return cad_math.TriMesh.new() }
+    let a = BspTree.new()
+    let b = BspTree.new()
+    a.build(mesh_to_polys(a_mesh))
+    b.build(mesh_to_polys(b_mesh))
+    a.invert()
+    b.clip_to(a)
+    b.invert()
+    a.clip_to(b)
+    b.clip_to(a)
+    a.build(b.all_polys())
+    a.invert()
+    polys_to_mesh(a.all_polys())
+}
+
+/// Apply a `BoolOp` to two meshes.
+pub fn apply_boolean(op: BoolOp, a: cad_math.TriMesh, b: cad_math.TriMesh) -> cad_math.TriMesh {
+    match op {
+        .Union => bool_union(a, b)
+        .Subtract => bool_subtract(a, b)
+        .Intersect => bool_intersect(a, b)
+    }
+}

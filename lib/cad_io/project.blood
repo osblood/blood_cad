@@ -1,0 +1,41 @@
+/// Native `.bcad` JSON project serialization and file format detection.
+namespace cad_io
+
+/// Supported CAD file formats detected by extension.
+@derive(Copy, Eq)
+pub enum CadFormat {
+    Bcad
+    Stl
+    Obj
+    Dxf
+    Step
+    Svg
+    Png
+    Unknown
+}
+
+/// Detect CAD file format from a filename or path extension (case-insensitive).
+pub fn detect_format(path: str) -> CadFormat {
+    let low = std.text.ascii_lower_str(path.trim())
+    if low.ends_with(".bcad") || low.ends_with(".json") { .Bcad }
+    else if low.ends_with(".stl") { .Stl }
+    else if low.ends_with(".obj") { .Obj }
+    else if low.ends_with(".dxf") { .Dxf }
+    else if low.ends_with(".step") || low.ends_with(".stp") { .Step }
+    else if low.ends_with(".svg") { .Svg }
+    else if low.ends_with(".png") { .Png }
+    else { .Unknown }
+}
+
+/// Encode a `CadDocument` into pretty-printed `.bcad` JSON text.
+pub fn write_project_json(doc: cad_kernel.CadDocument) -> str {
+    let raw = std.json.encode(doc)
+    std.json.format_pretty(raw) catch { std.json.Bad { .. } => raw.clone() }
+}
+
+/// Decode a `.bcad` JSON string into a `CadDocument`.
+pub fn read_project_json(text: str) -> cad_kernel.CadDocument fails { IoErr } {
+    std.json.decode<cad_kernel.CadDocument>(text) catch {
+        e => fail IoErr { why: "Invalid .bcad project JSON at byte ${e.at}" }
+    }
+}

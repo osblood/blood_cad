@@ -1,0 +1,88 @@
+/// Hostless PoraUI harness tests and CLI workflow tests for `hcad`.
+namespace hcad
+
+fn open_scene(name: str, dark: bool) -> poraui.scene.Harness<Model, Msg> {
+    let h = poraui.scene.Harness.open<Model, Msg>(scene(name, dark), 1280.0, 820.0, dark)
+    h.redraw()
+    move h
+}
+
+test "Empty scene allows adding Box and Cylinder, subtracting via CSG, and undo/redo" {
+    let h = open_scene("empty", true)
+    assert h.model.session.doc.features.is_empty()
+    assert h.speak("page/shell/workspace/tree_panel/tree_col/feat_list/tree_empty").contains("No features yet")
+
+    assert h.click("page/shell/ribbon/add_box")
+    h.redraw()
+    assert h.model.session.doc.features.len() == 1
+    assert h.model.session.rebuild.props.volume > 10000.0
+    assert h.speak("page/shell/workspace/inspector_panel/insp_col/m_vol").contains("10080")
+
+    assert h.click("page/shell/ribbon/add_cyl")
+    h.redraw()
+    assert h.model.session.doc.features.len() == 2
+
+    assert h.click("page/shell/ribbon/op_sub")
+    h.redraw()
+    assert h.model.session.doc.features.len() == 3
+    assert h.model.session.rebuild.props.volume < 10080.0
+
+    assert h.click("page/shell/topbar/btn_undo")
+    h.redraw()
+    assert h.model.session.doc.features.len() == 2
+
+    assert h.click("page/shell/topbar/btn_redo")
+    h.redraw()
+    assert h.model.session.doc.features.len() == 3
+}
+
+test "View presets, display modes, parameter editing, and theme toggle update both model and UI" {
+    let h = open_scene("part", true)
+    let vol0 = h.model.session.rebuild.props.volume
+    assert vol0 > 15000.0
+
+    assert h.click("page/shell/workspace/center_col/view_bar/v_top")
+    h.redraw()
+    assert h.model.session.camera.orthographic && h.model.session.camera.pitch_deg > 80.0
+
+    assert h.click("page/shell/workspace/center_col/view_bar/m_wire")
+    h.redraw()
+    assert h.model.session.display_mode == .Wireframe
+    assert h.speak("page/shell/topbar/mode_chip").contains("Wire")
+
+    assert h.click("page/shell/workspace/center_col/view_bar/m_xray")
+    h.redraw()
+    assert h.model.session.display_mode == .XRay
+    assert h.speak("page/shell/topbar/mode_chip").contains("X-Ray")
+
+    assert h.click("page/shell/topbar/btn_theme")
+    h.redraw()
+    assert !h.model.dark
+    assert h.speak("page/shell/topbar/btn_theme/action").contains("Dark")
+}
+
+test "Command line bar executes CADCraft-style commands and updates inspector" {
+    let h = open_scene("empty", false)
+    h.model.cmd_text = "box 20 20 20"
+    h.redraw()
+    assert h.click("page/shell/cmdline/cmd_run")
+    h.redraw()
+    assert h.model.session.doc.features.len() == 1
+    assert h.speak("page/shell/workspace/inspector_panel/insp_col/m_vol").contains("8000")
+    assert h.model.cmd_text == ""
+}
+
+test "CLI commands work end-to-end on in-memory filesystem" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        assert dispatch_cli(["new", "/part.bcad", "--sample", "bracket"]) == .Some(0)
+        assert dispatch_cli(["build", "/part.bcad"]) == .Some(0)
+        assert dispatch_cli(["measure", "/part.bcad", "--json"]) == .Some(0)
+        assert dispatch_cli(["export", "/part.bcad", "/part.stl"]) == .Some(0)
+        assert dispatch_cli(["export", "/part.bcad", "/part.obj"]) == .Some(0)
+        assert dispatch_cli(["export", "/part.bcad", "/part.step"]) == .Some(0)
+        assert dispatch_cli(["export", "/part.bcad", "/part.svg"]) == .Some(0)
+        assert dispatch_cli(["render", "/part.bcad", "/preview.png", "--width", "120", "--height", "90"]) == .Some(0)
+        let png = std.sys.Fs.read("/preview.png")?
+        assert png.len() > 200 && png[0] == 137u8 && png[1] == 80u8
+    }
+}

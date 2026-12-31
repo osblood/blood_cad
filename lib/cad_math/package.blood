@@ -1,0 +1,4 @@
+/// 3D linear algebra, geometry primitives, ray intersection, triangle meshes, and exact mass properties.
+Package {
+    name: "cad_math"
+}

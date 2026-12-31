@@ -1,0 +1,425 @@
+/// 2D/3D vectors, quaternions, 4x4 matrices, axis-aligned bounding boxes, planes, and rays.
+namespace cad_math
+
+/// Geometric epsilon in drawing units (mm).
+pub const EPS: f64 = 1.0e-9
+
+/// Convert degrees to radians.
+pub fn deg_to_rad(deg: f64) -> f64 { deg * std.f64.PI / 180.0 }
+
+/// Convert radians to degrees.
+pub fn rad_to_deg(rad: f64) -> f64 { rad * 180.0 / std.f64.PI }
+
+/// 2D double-precision vector.
+@derive(Copy, std.Json)
+pub struct Vec2 {
+    pub x: f64
+    pub y: f64
+}
+
+pub fn Vec2.new(x: f64, y: f64) -> Vec2 { Vec2 { x, y } }
+pub fn Vec2.zero() -> Vec2 { Vec2 { x: 0.0, y: 0.0 } }
+pub fn Vec2.add(a: Vec2, b: Vec2) -> Vec2 { Vec2 { x: a.x + b.x, y: a.y + b.y } }
+pub fn Vec2.sub(a: Vec2, b: Vec2) -> Vec2 { Vec2 { x: a.x - b.x, y: a.y - b.y } }
+pub fn Vec2.scale(a: Vec2, s: f64) -> Vec2 { Vec2 { x: a.x * s, y: a.y * s } }
+pub fn Vec2.dot(a: Vec2, b: Vec2) -> f64 { a.x * b.x + a.y * b.y }
+pub fn Vec2.cross(a: Vec2, b: Vec2) -> f64 { a.x * b.y - a.y * b.x }
+pub fn Vec2.len_sq(a: Vec2) -> f64 { a.x * a.x + a.y * a.y }
+pub fn Vec2.len(a: Vec2) -> f64 { std.f64.sqrt(a.len_sq()) }
+pub fn Vec2.dist(a: Vec2, b: Vec2) -> f64 { a.sub(b).len() }
+pub fn Vec2.perp(a: Vec2) -> Vec2 { Vec2 { x: -a.y, y: a.x } }
+pub fn Vec2.lerp(a: Vec2, b: Vec2, t: f64) -> Vec2 { Vec2 { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t } }
+pub fn Vec2.norm(a: Vec2) -> Vec2 {
+    let l = a.len()
+    if l <= EPS { Vec2.zero() } else { a.scale(1.0 / l) }
+}
+
+/// 3D double-precision vector.
+@derive(Copy, std.Json)
+pub struct Vec3 {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+}
+
+pub fn Vec3.new(x: f64, y: f64, z: f64) -> Vec3 { Vec3 { x, y, z } }
+pub fn Vec3.zero() -> Vec3 { Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
+pub fn Vec3.unit_x() -> Vec3 { Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+pub fn Vec3.unit_y() -> Vec3 { Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+pub fn Vec3.unit_z() -> Vec3 { Vec3 { x: 0.0, y: 0.0, z: 1.0 } }
+pub fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+pub fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+pub fn Vec3.neg(a: Vec3) -> Vec3 { Vec3 { x: -a.x, y: -a.y, z: -a.z } }
+pub fn Vec3.scale(a: Vec3, s: f64) -> Vec3 { Vec3 { x: a.x * s, y: a.y * s, z: a.z * s } }
+pub fn Vec3.mul_elem(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x * b.x, y: a.y * b.y, z: a.z * b.z } }
+pub fn Vec3.dot(a: Vec3, b: Vec3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 {
+        x: a.y * b.z - a.z * b.y
+        y: a.z * b.x - a.x * b.z
+        z: a.x * b.y - a.y * b.x
+    }
+}
+pub fn Vec3.len_sq(a: Vec3) -> f64 { a.x * a.x + a.y * a.y + a.z * a.z }
+pub fn Vec3.len(a: Vec3) -> f64 { std.f64.sqrt(a.len_sq()) }
+pub fn Vec3.dist(a: Vec3, b: Vec3) -> f64 { a.sub(b).len() }
+pub fn Vec3.lerp(a: Vec3, b: Vec3, t: f64) -> Vec3 {
+    Vec3 { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t }
+}
+pub fn Vec3.norm(a: Vec3) -> Vec3 {
+    let l = a.len()
+    if l <= EPS { Vec3.zero() } else { a.scale(1.0 / l) }
+}
+pub fn Vec3.min_elem(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: std.f64.min(a.x, b.x), y: std.f64.min(a.y, b.y), z: std.f64.min(a.z, b.z) }
+}
+pub fn Vec3.max_elem(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: std.f64.max(a.x, b.x), y: std.f64.max(a.y, b.y), z: std.f64.max(a.z, b.z) }
+}
+
+/// 4D homogeneous vector.
+@derive(Copy)
+pub struct Vec4 {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub w: f64
+}
+
+pub fn Vec4.new(x: f64, y: f64, z: f64, w: f64) -> Vec4 { Vec4 { x, y, z, w } }
+
+/// Unit quaternion (x, y, z, w) for 3D rotations.
+@derive(Copy, std.Json)
+pub struct Quat {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub w: f64
+}
+
+pub fn Quat.identity() -> Quat { Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 } }
+
+pub fn Quat.from_axis_angle(axis: Vec3, angle_rad: f64) -> Quat {
+    let n = axis.norm()
+    let half = angle_rad * 0.5
+    let s = std.f64.sin(half)
+    let c = std.f64.cos(half)
+    Quat { x: n.x * s, y: n.y * s, z: n.z * s, w: c }
+}
+
+pub fn Quat.norm(q: Quat) -> Quat {
+    let l = std.f64.sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w)
+    if l <= EPS { Quat.identity() } else { Quat { x: q.x / l, y: q.y / l, z: q.z / l, w: q.w / l } }
+}
+
+pub fn Quat.mul(a: Quat, b: Quat) -> Quat {
+    Quat {
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+    }
+}
+
+pub fn Quat.rotate_vec(q: Quat, v: Vec3) -> Vec3 {
+    let u = Vec3.new(q.x, q.y, q.z)
+    let uv = u.cross(v)
+    let uuv = u.cross(uv)
+    v.add(uv.scale(2.0 * q.w)).add(uuv.scale(2.0))
+}
+
+/// Row-major 4x4 transformation matrix (`m[row * 4 + col]`).
+@derive(Copy)
+pub struct Mat4 {
+    pub m: [f64; 16]
+}
+
+pub fn Mat4.identity() -> Mat4 {
+    Mat4 {
+        m: [
+            1.0, 0.0, 0.0, 0.0,
+            0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0,
+            0.0, 0.0, 0.0, 1.0,
+        ]
+    }
+}
+
+pub fn Mat4.translate(tx: f64, ty: f64, tz: f64) -> Mat4 {
+    Mat4 {
+        m: [
+            1.0, 0.0, 0.0, tx,
+            0.0, 1.0, 0.0, ty,
+            0.0, 0.0, 1.0, tz,
+            0.0, 0.0, 0.0, 1.0,
+        ]
+    }
+}
+
+pub fn Mat4.scale(sx: f64, sy: f64, sz: f64) -> Mat4 {
+    Mat4 {
+        m: [
+            sx,  0.0, 0.0, 0.0,
+            0.0, sy,  0.0, 0.0,
+            0.0, 0.0, sz,  0.0,
+            0.0, 0.0, 0.0, 1.0,
+        ]
+    }
+}
+
+pub fn Mat4.rotate_x(rad: f64) -> Mat4 {
+    let c = std.f64.cos(rad)
+    let s = std.f64.sin(rad)
+    Mat4 {
+        m: [
+            1.0, 0.0, 0.0, 0.0,
+            0.0, c,   -s,  0.0,
+            0.0, s,   c,   0.0,
+            0.0, 0.0, 0.0, 1.0,
+        ]
+    }
+}
+
+pub fn Mat4.rotate_y(rad: f64) -> Mat4 {
+    let c = std.f64.cos(rad)
+    let s = std.f64.sin(rad)
+    Mat4 {
+        m: [
+            c,   0.0, s,   0.0,
+            0.0, 1.0, 0.0, 0.0,
+            -s,  0.0, c,   0.0,
+            0.0, 0.0, 0.0, 1.0,
+        ]
+    }
+}
+
+pub fn Mat4.rotate_z(rad: f64) -> Mat4 {
+    let c = std.f64.cos(rad)
+    let s = std.f64.sin(rad)
+    Mat4 {
+        m: [
+            c,   -s,  0.0, 0.0,
+            s,   c,   0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0,
+            0.0, 0.0, 0.0, 1.0,
+        ]
+    }
+}
+
+pub fn Mat4.from_quat(q: Quat) -> Mat4 {
+    let n = q.norm()
+    let xx = n.x * n.x
+    let yy = n.y * n.y
+    let zz = n.z * n.z
+    let xy = n.x * n.y
+    let xz = n.x * n.z
+    let yz = n.y * n.z
+    let wx = n.w * n.x
+    let wy = n.w * n.y
+    let wz = n.w * n.z
+    Mat4 {
+        m: [
+            1.0 - 2.0 * (yy + zz), 2.0 * (xy - wz),       2.0 * (xz + wy),       0.0,
+            2.0 * (xy + wz),       1.0 - 2.0 * (xx + zz), 2.0 * (yz - wx),       0.0,
+            2.0 * (xz - wy),       2.0 * (yz + wx),       1.0 - 2.0 * (xx + yy), 0.0,
+            0.0,                   0.0,                   0.0,                   1.0,
+        ]
+    }
+}
+
+pub fn Mat4.mul(a: Mat4, b: Mat4) -> Mat4 {
+    let out: [f64; 16] = [0.0; 16]
+    for r in 0..4u64 {
+        for c in 0..4u64 {
+            out[r * 4 + c] =
+                a.m[r * 4 + 0] * b.m[0 * 4 + c] +
+                a.m[r * 4 + 1] * b.m[1 * 4 + c] +
+                a.m[r * 4 + 2] * b.m[2 * 4 + c] +
+                a.m[r * 4 + 3] * b.m[3 * 4 + c]
+        }
+    }
+    Mat4 { m: out }
+}
+
+pub fn Mat4.transform_point(a: Mat4, p: Vec3) -> Vec3 {
+    let w = a.m[12] * p.x + a.m[13] * p.y + a.m[14] * p.z + a.m[15]
+    let inv = if std.f64.abs(w) > EPS { 1.0 / w } else { 1.0 }
+    Vec3 {
+        x: (a.m[0] * p.x + a.m[1] * p.y + a.m[2] * p.z + a.m[3]) * inv
+        y: (a.m[4] * p.x + a.m[5] * p.y + a.m[6] * p.z + a.m[7]) * inv
+        z: (a.m[8] * p.x + a.m[9] * p.y + a.m[10] * p.z + a.m[11]) * inv
+    }
+}
+
+pub fn Mat4.transform_vec4(a: Mat4, p: Vec3) -> Vec4 {
+    Vec4 {
+        x: a.m[0] * p.x + a.m[1] * p.y + a.m[2] * p.z + a.m[3]
+        y: a.m[4] * p.x + a.m[5] * p.y + a.m[6] * p.z + a.m[7]
+        z: a.m[8] * p.x + a.m[9] * p.y + a.m[10] * p.z + a.m[11]
+        w: a.m[12] * p.x + a.m[13] * p.y + a.m[14] * p.z + a.m[15]
+    }
+}
+
+pub fn Mat4.transform_dir(a: Mat4, d: Vec3) -> Vec3 {
+    Vec3 {
+        x: a.m[0] * d.x + a.m[1] * d.y + a.m[2] * d.z
+        y: a.m[4] * d.x + a.m[5] * d.y + a.m[6] * d.z
+        z: a.m[8] * d.x + a.m[9] * d.y + a.m[10] * d.z
+    }
+}
+
+/// Right-handed camera look-at view matrix.
+pub fn Mat4.look_at(eye: Vec3, target: Vec3, up: Vec3) -> Mat4 {
+    let f = target.sub(eye).norm()
+    let up_n = if std.f64.abs(f.dot(up.norm())) > 0.999 { Vec3.unit_y() } else { up.norm() }
+    let r = f.cross(up_n).norm()
+    let u = r.cross(f)
+    Mat4 {
+        m: [
+            r.x,  r.y,  r.z,  -r.dot(eye),
+            u.x,  u.y,  u.z,  -u.dot(eye),
+            -f.x, -f.y, -f.z, f.dot(eye),
+            0.0,  0.0,  0.0,  1.0,
+        ]
+    }
+}
+
+/// Right-handed perspective projection matrix mapping depth to [-1, 1].
+pub fn Mat4.perspective(fov_y_rad: f64, aspect: f64, near: f64, far: f64) -> Mat4 {
+    let t = std.f64.tan(fov_y_rad * 0.5)
+    let f = if t > EPS { 1.0 / t } else { 1.0 }
+    let a = if aspect > EPS { aspect } else { 1.0 }
+    let nf = near - far
+    Mat4 {
+        m: [
+            f / a, 0.0, 0.0,                   0.0,
+            0.0,   f,   0.0,                   0.0,
+            0.0,   0.0, (far + near) / nf,     (2.0 * far * near) / nf,
+            0.0,   0.0, -1.0,                  0.0,
+        ]
+    }
+}
+
+/// Right-handed orthographic projection matrix.
+pub fn Mat4.ortho(left: f64, right: f64, bottom: f64, top: f64, near: f64, far: f64) -> Mat4 {
+    let rl = right - left
+    let tb = top - bottom
+    let fn_d = far - near
+    Mat4 {
+        m: [
+            2.0 / rl, 0.0,      0.0,        -(right + left) / rl,
+            0.0,      2.0 / tb, 0.0,        -(top + bottom) / tb,
+            0.0,      0.0,      -2.0 / fn_d, -(far + near) / fn_d,
+            0.0,      0.0,      0.0,        1.0,
+        ]
+    }
+}
+
+/// Axis-aligned 3D bounding box.
+@derive(Copy, std.Json)
+pub struct Aabb3 {
+    pub min: Vec3
+    pub max: Vec3
+    pub valid: bool
+}
+
+pub fn Aabb3.empty() -> Aabb3 {
+    Aabb3 { min: Vec3.zero(), max: Vec3.zero(), valid: false }
+}
+
+pub fn Aabb3.from_min_max(min: Vec3, max: Vec3) -> Aabb3 {
+    Aabb3 { min, max, valid: true }
+}
+
+pub fn Aabb3.expand_point(mut b: Aabb3, p: Vec3) {
+    if !b.valid {
+        b.min = p
+        b.max = p
+        b.valid = true
+    } else {
+        b.min = b.min.min_elem(p)
+        b.max = b.max.max_elem(p)
+    }
+}
+
+pub fn Aabb3.expand_aabb(mut b: Aabb3, other: Aabb3) {
+    if !other.valid { return }
+    b.expand_point(other.min)
+    b.expand_point(other.max)
+}
+
+pub fn Aabb3.size(b: Aabb3) -> Vec3 {
+    if !b.valid { Vec3.zero() } else { b.max.sub(b.min) }
+}
+
+pub fn Aabb3.center(b: Aabb3) -> Vec3 {
+    if !b.valid { Vec3.zero() } else { b.min.add(b.max).scale(0.5) }
+}
+
+pub fn Aabb3.diagonal(b: Aabb3) -> f64 { b.size().len() }
+
+pub fn Aabb3.contains(b: Aabb3, p: Vec3) -> bool {
+    b.valid && p.x >= b.min.x - EPS && p.x <= b.max.x + EPS && p.y >= b.min.y - EPS && p.y <= b.max.y + EPS && p.z >= b.min.z - EPS && p.z <= b.max.z + EPS
+}
+
+pub fn Aabb3.intersects(a: Aabb3, b: Aabb3) -> bool {
+    a.valid && b.valid && a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y && a.min.z <= b.max.z && a.max.z >= b.min.z
+}
+
+/// 3D plane defined by `normal.dot(p) == w`.
+@derive(Copy, std.Json)
+pub struct Plane {
+    pub normal: Vec3
+    pub w: f64
+}
+
+pub fn Plane.from_points(a: Vec3, b: Vec3, c: Vec3) -> Option<Plane> {
+    let n = b.sub(a).cross(c.sub(a))
+    let l = n.len()
+    if l <= EPS { return .None }
+    let unit = n.scale(1.0 / l)
+    .Some(Plane { normal: unit, w: unit.dot(a) })
+}
+
+pub fn Plane.distance(p: Plane, pt: Vec3) -> f64 { p.normal.dot(pt) - p.w }
+
+pub fn Plane.flip(p: Plane) -> Plane { Plane { normal: p.normal.neg(), w: -p.w } }
+
+pub fn Plane.project_point(p: Plane, pt: Vec3) -> Vec3 { pt.sub(p.normal.scale(p.distance(pt))) }
+
+/// 3D ray starting at `origin` in unit direction `dir`.
+@derive(Copy)
+pub struct Ray {
+    pub origin: Vec3
+    pub dir: Vec3
+}
+
+pub fn Ray.new(origin: Vec3, dir: Vec3) -> Ray { Ray { origin, dir: dir.norm() } }
+
+pub fn Ray.at(r: Ray, t: f64) -> Vec3 { r.origin.add(r.dir.scale(t)) }
+
+/// Möller–Trumbore ray-triangle intersection. Returns hit distance `t >= 0` if hit.
+pub fn Ray.intersect_triangle(r: Ray, v0: Vec3, v1: Vec3, v2: Vec3) -> Option<f64> {
+    let e1 = v1.sub(v0)
+    let e2 = v2.sub(v0)
+    let h = r.dir.cross(e2)
+    let a = e1.dot(h)
+    if std.f64.abs(a) < EPS { return .None }
+    let f = 1.0 / a
+    let s = r.origin.sub(v0)
+    let u = f * s.dot(h)
+    if u < 0.0 || u > 1.0 { return .None }
+    let q = s.cross(e1)
+    let v = f * r.dir.dot(q)
+    if v < 0.0 || u + v > 1.0 { return .None }
+    let t = f * e2.dot(q)
+    if t >= EPS { .Some(t) } else { .None }
+}
+
+/// Ray-plane intersection. Returns hit distance `t >= 0` if non-parallel and in front of origin.
+pub fn Ray.intersect_plane(r: Ray, p: Plane) -> Option<f64> {
+    let denom = p.normal.dot(r.dir)
+    if std.f64.abs(denom) < EPS { return .None }
+    let t = (p.w - p.normal.dot(r.origin)) / denom
+    if t >= 0.0 { .Some(t) } else { .None }
+}

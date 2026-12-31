@@ -1,0 +1,60 @@
+/// ISO 10303-21 STEP AP214 faceted B-Rep solid exporter.
+namespace cad_io
+
+/// Export a closed `TriMesh` as an ISO 10303-21 STEP AP214 faceted B-Rep (`FACETED_BREP`) file.
+pub fn write_step(mesh: cad_math.TriMesh, part_name: str) -> str {
+    let clean = if part_name.trim() == "" { "blood_cad_part" } else { part_name.trim().replace("'", "_") }
+    let out = "ISO-10303-21;\nHEADER;\n"
+    out.push("FILE_DESCRIPTION(('Blood CAD Faceted B-Rep Export'),'2;1');\n")
+    out.push("FILE_NAME('$clean.step','2026-01-01T00:00:00',('Blood CAD'),('Hero Engineering'),'blood_cad 0.1.0','hcad','');\n")
+    out.push("FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\n")
+    out.push("ENDSEC;\nDATA;\n")
+
+    // Emit CARTESIAN_POINT entities (#1..#N)
+    let id: u64 = 1
+    let v_ids: Vec<u64> = []
+    for v in mesh.verts {
+        out.push("#$id=CARTESIAN_POINT('',(${fmt_f64(v.x)},${fmt_f64(v.y)},${fmt_f64(v.z)}));\n")
+        v_ids.push(id)
+        id += 1
+    }
+
+    // Emit POLY_LOOP + FACE_OUTER_BOUND + FACE_SURFACE/ADVANCED_FACE or FACETED_BREP FACE
+    let face_ids: Vec<u64> = []
+    for t in mesh.tris {
+        let va = v_ids[t.a]
+        let vb = v_ids[t.b]
+        let vc = v_ids[t.c]
+        let loop_id = id
+        id += 1
+        out.push("#$loop_id=POLY_LOOP('',(#$va,#$vb,#$vc));\n")
+        let bound_id = id
+        id += 1
+        out.push("#$bound_id=FACE_OUTER_BOUND('',#$loop_id,.T.);\n")
+        let face_id = id
+        id += 1
+        out.push("#$face_id=FACE('',(#$bound_id));\n")
+        face_ids.push(face_id)
+    }
+
+    let shell_id = id
+    id += 1
+    let face_list = ""
+    for i in 0..face_ids.len() {
+        if i > 0 { face_list.push(",") }
+        face_list.push("#${face_ids[i]}")
+    }
+    out.push("#$shell_id=CLOSED_SHELL('',($face_list));\n")
+
+    let brep_id = id
+    id += 1
+    out.push("#$brep_id=FACETED_BREP('$clean',#$shell_id);\n")
+
+    let ctx_id = id
+    id += 1
+    out.push("#$ctx_id=GEOMETRIC_REPRESENTATION_CONTEXT(3);\n")
+    let rep_id = id
+    out.push("#$rep_id=FACETED_BREP_SHAPE_REPRESENTATION('$clean',(#$brep_id),#$ctx_id);\n")
+    out.push("ENDSEC;\nEND-ISO-10303-21;\n")
+    out
+}

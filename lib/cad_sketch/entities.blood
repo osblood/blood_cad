@@ -1,0 +1,245 @@
+/// 2D parametric sketch data model: points, curves, geometric constraints, and profile extraction.
+namespace cad_sketch
+
+/// Plane on which a 2D sketch lies in 3D space.
+@derive(Copy, Eq, std.Json)
+pub enum SketchPlane {
+    XY
+    XZ
+    YZ
+}
+
+/// Lift a 2D sketch coordinate onto its 3D sketch plane with normal offset.
+pub fn SketchPlane.to_3d(plane: SketchPlane, u: f64, v: f64, offset: f64) -> cad_math.Vec3 {
+    match plane {
+        .XY => cad_math.Vec3.new(u, v, offset)
+        .XZ => cad_math.Vec3.new(u, offset, v)
+        .YZ => cad_math.Vec3.new(offset, u, v)
+    }
+}
+
+/// Unit normal vector of the sketch plane.
+pub fn SketchPlane.normal(plane: SketchPlane) -> cad_math.Vec3 {
+    match plane {
+        .XY => cad_math.Vec3.unit_z()
+        .XZ => cad_math.Vec3.unit_y()
+        .YZ => cad_math.Vec3.unit_x()
+    }
+}
+
+/// 2D sketch control point.
+@derive(Copy, std.Json)
+pub struct SketchPoint {
+    pub id: u64
+    pub x: f64
+    pub y: f64
+    pub fixed: bool = false
+}
+
+/// 2D sketch geometric entity referencing `SketchPoint` IDs.
+@derive(std.Json)
+pub enum SketchEntity {
+    Line { id: u64, p0: u64, p1: u64 }
+    Circle { id: u64, center: u64, radius: f64 }
+    Arc { id: u64, center: u64, radius: f64, start_angle: f64, end_angle: f64 }
+    Polygon { id: u64, points: Vec<u64>, closed: bool }
+}
+
+/// Geometric and dimensional constraints solved over sketch points and entities.
+@derive(Copy, std.Json)
+pub enum Constraint {
+    Coincident { p0: u64, p1: u64 }
+    Horizontal { p0: u64, p1: u64 }
+    Vertical { p0: u64, p1: u64 }
+    Distance { p0: u64, p1: u64, value: f64 }
+    PointX { p: u64, value: f64 }
+    PointY { p: u64, value: f64 }
+    Fixed { p: u64, x: f64, y: f64 }
+    Parallel { a0: u64, a1: u64, b0: u64, b1: u64 }
+    Perpendicular { a0: u64, a1: u64, b0: u64, b1: u64 }
+    EqualLength { a0: u64, a1: u64, b0: u64, b1: u64 }
+    Radius { entity_id: u64, value: f64 }
+    TangentLineCircle { a0: u64, a1: u64, entity_id: u64 }
+}
+
+/// A parametric 2D sketch with entities and geometric/dimensional constraints.
+@derive(std.Json)
+pub struct Sketch {
+    pub name: str
+    pub plane: SketchPlane = .XY
+    pub offset: f64 = 0.0
+    pub points: Vec<SketchPoint> = []
+    pub entities: Vec<SketchEntity> = []
+    pub constraints: Vec<Constraint> = []
+    pub next_id: u64 = 1
+}
+
+pub fn Sketch.new(name: str, plane: SketchPlane, offset: f64) -> Sketch {
+    Sketch { name: name.clone(), plane, offset }
+}
+
+pub fn Sketch.add_point(mut sk: Sketch, x: f64, y: f64, fixed: bool) -> u64 {
+    let id = sk.next_id
+    sk.next_id += 1
+    sk.points.push(SketchPoint { id, x, y, fixed })
+    id
+}
+
+pub fn Sketch.point_index(sk: Sketch, id: u64) -> Option<u64> {
+    for i in 0..sk.points.len() {
+        if sk.points[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Sketch.point_pos(sk: Sketch, id: u64) -> Option<cad_math.Vec2> {
+    if sk.point_index(id) is .Some(i) {
+        .Some(cad_math.Vec2.new(sk.points[i].x, sk.points[i].y))
+    } else {
+        .None
+    }
+}
+
+pub fn Sketch.add_line(mut sk: Sketch, p0: u64, p1: u64) -> u64 {
+    let id = sk.next_id
+    sk.next_id += 1
+    sk.entities.push(.Line { id, p0, p1 })
+    id
+}
+
+pub fn Sketch.add_circle(mut sk: Sketch, cx: f64, cy: f64, radius: f64) -> u64 {
+    let center = sk.add_point(cx, cy, false)
+    let id = sk.next_id
+    sk.next_id += 1
+    sk.entities.push(.Circle { id, center, radius })
+    id
+}
+
+pub fn Sketch.add_arc(mut sk: Sketch, cx: f64, cy: f64, radius: f64, start_angle: f64, end_angle: f64) -> u64 {
+    let center = sk.add_point(cx, cy, false)
+    let id = sk.next_id
+    sk.next_id += 1
+    sk.entities.push(.Arc { id, center, radius, start_angle, end_angle })
+    id
+}
+
+pub fn Sketch.add_constraint(mut sk: Sketch, c: Constraint) {
+    sk.constraints.push(c)
+}
+
+/// Add a constrained axis-aligned rectangle `(x, y)` with width `w` and height `h`.
+pub fn Sketch.add_rect(mut sk: Sketch, x: f64, y: f64, w: f64, h: f64) -> u64 {
+    let p0 = sk.add_point(x, y, true)
+    let p1 = sk.add_point(x + w, y, false)
+    let p2 = sk.add_point(x + w, y + h, false)
+    let p3 = sk.add_point(x, y + h, false)
+    let l0 = sk.add_line(p0, p1)
+    let _ = sk.add_line(p1, p2)
+    let _ = sk.add_line(p2, p3)
+    let _ = sk.add_line(p3, p0)
+    sk.add_constraint(.Horizontal { p0, p1 })
+    sk.add_constraint(.Vertical { p0: p1, p1: p2 })
+    sk.add_constraint(.Horizontal { p0: p2, p1: p3 })
+    sk.add_constraint(.Vertical { p0: p3, p1: p0 })
+    sk.add_constraint(.Distance { p0, p1, value: w })
+    sk.add_constraint(.Distance { p0: p1, p1: p2, value: h })
+    l0
+}
+
+/// Add a regular N-sided polygon centered at `(cx, cy)` with circumradius `radius`.
+pub fn Sketch.add_regular_polygon(mut sk: Sketch, cx: f64, cy: f64, radius: f64, sides: u64) -> u64 {
+    let n = std.num.max(sides, 3)
+    let pts: Vec<u64> = []
+    for i in 0..n {
+        let a = std.f64.TAU * i.to_f64() / n.to_f64()
+        let pid = sk.add_point(cx + radius * std.f64.cos(a), cy + radius * std.f64.sin(a), false)
+        pts.push(pid)
+    }
+    let id = sk.next_id
+    sk.next_id += 1
+    sk.entities.push(.Polygon { id, points: move pts, closed: true })
+    id
+}
+
+/// Signed shoelace area of a 2D polygon (positive for CCW winding).
+pub fn polygon_signed_area(pts: Vec<cad_math.Vec2>) -> f64 {
+    if pts.len() < 3 { return 0.0 }
+    let sum: f64 = 0.0
+    for i in 0..pts.len() {
+        let j = (i + 1) % pts.len()
+        sum += pts[i].x * pts[j].y - pts[j].x * pts[i].y
+    }
+    sum * 0.5
+}
+
+/// Ensure a 2D closed profile is oriented counter-clockwise.
+pub fn ensure_ccw(pts: Vec<cad_math.Vec2>) -> Vec<cad_math.Vec2> {
+    if polygon_signed_area(pts) >= 0.0 { return pts.clone() }
+    let rev: Vec<cad_math.Vec2> = []
+    let n = pts.len()
+    for i in 0..n { rev.push(pts[n - 1 - i]) }
+    rev
+}
+
+/// Extract a closed 2D CCW polyline contour from the sketch for extrusion or revolution.
+pub fn Sketch.to_closed_profile(sk: Sketch, circle_segs: u64) -> Vec<cad_math.Vec2> {
+    let segs = std.num.max(circle_segs, 8)
+    // Prefer explicit closed Polygon or Circle first, otherwise chain Line entities.
+    for e in sk.entities {
+        match e {
+            .Polygon { id: _, points, closed: _ } => {
+                let out: Vec<cad_math.Vec2> = []
+                for pid in points {
+                    if sk.point_pos(pid) is .Some(p) { out.push(p) }
+                }
+                if out.len() >= 3 { return ensure_ccw(out) }
+            }
+            .Circle { id: _, center, radius } => {
+                if sk.point_pos(center) is .Some(c) && radius > cad_math.EPS {
+                    let out: Vec<cad_math.Vec2> = []
+                    for i in 0..segs {
+                        let a = std.f64.TAU * i.to_f64() / segs.to_f64()
+                        out.push(cad_math.Vec2.new(c.x + radius * std.f64.cos(a), c.y + radius * std.f64.sin(a)))
+                    }
+                    return out
+                }
+            }
+            _ => {}
+        }
+    }
+    // Collect line segments and chain them into a closed loop.
+    let edges: Vec<(u64, u64)> = []
+    for e in sk.entities {
+        if e is .Line { id: _, p0, p1 } { edges.push((p0, p1)) }
+    }
+    if edges.len() < 3 { return [] }
+    let used = Vec.filled<bool>(edges.len(), false)
+    let chain: Vec<u64> = [edges[0].0, edges[0].1]
+    used[0] = true
+    for _ in 0..edges.len() {
+        let cur = chain[chain.len() - 1]
+        if cur == chain[0] { break }
+        let found = for i in 0..edges.len() {
+            if used[i] { continue }
+            if edges[i].0 == cur {
+                used[i] = true
+                chain.push(edges[i].1)
+                break true
+            } else if edges[i].1 == cur {
+                used[i] = true
+                chain.push(edges[i].0)
+                break true
+            }
+        } else { false }
+        if !found { break }
+    }
+    // Drop closing duplicate vertex if closed.
+    if chain.len() >= 4 && chain[chain.len() - 1] == chain[0] {
+        let _ = chain.pop() catch { NotFound => 0u64 }
+    }
+    let out: Vec<cad_math.Vec2> = []
+    for pid in chain {
+        if sk.point_pos(pid) is .Some(p) { out.push(p) }
+    }
+    if out.len() >= 3 { ensure_ccw(out) } else { [] }
+}

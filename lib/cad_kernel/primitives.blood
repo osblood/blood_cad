@@ -1,0 +1,306 @@
+/// 3D solid primitive generators, 2D ear-clipping polygon triangulation, Extrude, and Revolve.
+namespace cad_kernel
+
+/// Create a watertight axis-aligned box with dimensions `(w, d, h)` along `(X, Y, Z)`.
+pub fn make_box(w: f64, d: f64, h: f64, centered: bool) -> cad_math.TriMesh {
+    let m = cad_math.TriMesh.new()
+    let x0 = if centered { -w * 0.5 } else { 0.0 }
+    let y0 = if centered { -d * 0.5 } else { 0.0 }
+    let z0 = if centered { -h * 0.5 } else { 0.0 }
+    let x1 = x0 + w
+    let y1 = y0 + d
+    let z1 = z0 + h
+    let v0 = m.add_vert(cad_math.Vec3.new(x0, y0, z0))
+    let v1 = m.add_vert(cad_math.Vec3.new(x1, y0, z0))
+    let v2 = m.add_vert(cad_math.Vec3.new(x1, y1, z0))
+    let v3 = m.add_vert(cad_math.Vec3.new(x0, y1, z0))
+    let v4 = m.add_vert(cad_math.Vec3.new(x0, y0, z1))
+    let v5 = m.add_vert(cad_math.Vec3.new(x1, y0, z1))
+    let v6 = m.add_vert(cad_math.Vec3.new(x1, y1, z1))
+    let v7 = m.add_vert(cad_math.Vec3.new(x0, y1, z1))
+    // Outward-facing faces: bottom (-Z), top (+Z), front (-Y), back (+Y), left (-X), right (+X)
+    m.add_quad(v0, v3, v2, v1)
+    m.add_quad(v4, v5, v6, v7)
+    m.add_quad(v0, v1, v5, v4)
+    m.add_quad(v2, v3, v7, v6)
+    m.add_quad(v0, v4, v7, v3)
+    m.add_quad(v1, v2, v6, v5)
+    m
+}
+
+/// Create a watertight capped cylinder along the Z axis.
+pub fn make_cylinder(radius: f64, height: f64, segments: u64, centered: bool) -> cad_math.TriMesh {
+    let n = std.num.max(segments, 6)
+    let r = std.f64.max(radius, 1.0e-4)
+    let z0 = if centered { -height * 0.5 } else { 0.0 }
+    let z1 = z0 + height
+    let m = cad_math.TriMesh.new()
+    let bot_c = m.add_vert(cad_math.Vec3.new(0.0, 0.0, z0))
+    let top_c = m.add_vert(cad_math.Vec3.new(0.0, 0.0, z1))
+    let bot_ring: Vec<u64> = []
+    let top_ring: Vec<u64> = []
+    for i in 0..n {
+        let a = std.f64.TAU * i.to_f64() / n.to_f64()
+        let x = r * std.f64.cos(a)
+        let y = r * std.f64.sin(a)
+        bot_ring.push(m.add_vert(cad_math.Vec3.new(x, y, z0)))
+        top_ring.push(m.add_vert(cad_math.Vec3.new(x, y, z1)))
+    }
+    for i in 0..n {
+        let j = (i + 1) % n
+        m.add_tri(bot_c, bot_ring[j], bot_ring[i])
+        m.add_tri(top_c, top_ring[i], top_ring[j])
+        m.add_quad(bot_ring[i], bot_ring[j], top_ring[j], top_ring[i])
+    }
+    m
+}
+
+/// Create a watertight cone or frustum along the Z axis (`r_top == 0` yields a pointed cone).
+pub fn make_cone(r_bottom: f64, r_top: f64, height: f64, segments: u64, centered: bool) -> cad_math.TriMesh {
+    let n = std.num.max(segments, 6)
+    let rb = std.f64.max(r_bottom, 1.0e-4)
+    let rt = std.f64.max(r_top, 0.0)
+    let z0 = if centered { -height * 0.5 } else { 0.0 }
+    let z1 = z0 + height
+    let m = cad_math.TriMesh.new()
+    let bot_c = m.add_vert(cad_math.Vec3.new(0.0, 0.0, z0))
+    let bot_ring: Vec<u64> = []
+    for i in 0..n {
+        let a = std.f64.TAU * i.to_f64() / n.to_f64()
+        bot_ring.push(m.add_vert(cad_math.Vec3.new(rb * std.f64.cos(a), rb * std.f64.sin(a), z0)))
+    }
+    if rt <= 1.0e-6 {
+        let apex = m.add_vert(cad_math.Vec3.new(0.0, 0.0, z1))
+        for i in 0..n {
+            let j = (i + 1) % n
+            m.add_tri(bot_c, bot_ring[j], bot_ring[i])
+            m.add_tri(bot_ring[i], bot_ring[j], apex)
+        }
+    } else {
+        let top_c = m.add_vert(cad_math.Vec3.new(0.0, 0.0, z1))
+        let top_ring: Vec<u64> = []
+        for i in 0..n {
+            let a = std.f64.TAU * i.to_f64() / n.to_f64()
+            top_ring.push(m.add_vert(cad_math.Vec3.new(rt * std.f64.cos(a), rt * std.f64.sin(a), z1)))
+        }
+        for i in 0..n {
+            let j = (i + 1) % n
+            m.add_tri(bot_c, bot_ring[j], bot_ring[i])
+            m.add_tri(top_c, top_ring[i], top_ring[j])
+            m.add_quad(bot_ring[i], bot_ring[j], top_ring[j], top_ring[i])
+        }
+    }
+    m
+}
+
+/// Create a watertight UV sphere centered at the origin.
+pub fn make_sphere(radius: f64, rings: u64, segments: u64) -> cad_math.TriMesh {
+    let nr = std.num.max(rings, 4)
+    let ns = std.num.max(segments, 6)
+    let r = std.f64.max(radius, 1.0e-4)
+    let m = cad_math.TriMesh.new()
+    let south = m.add_vert(cad_math.Vec3.new(0.0, 0.0, -r))
+    let north = m.add_vert(cad_math.Vec3.new(0.0, 0.0, r))
+    let ring_ids: Vec<Vec<u64>> = []
+    for ri in 1..nr {
+        let phi = -std.f64.HALF_PI + std.f64.PI * ri.to_f64() / nr.to_f64()
+        let cp = std.f64.cos(phi)
+        let sp = std.f64.sin(phi)
+        let row: Vec<u64> = []
+        for si in 0..ns {
+            let theta = std.f64.TAU * si.to_f64() / ns.to_f64()
+            row.push(m.add_vert(cad_math.Vec3.new(r * cp * std.f64.cos(theta), r * cp * std.f64.sin(theta), r * sp)))
+        }
+        ring_ids.push(move row)
+    }
+    // South cap
+    let first = ring_ids[0].clone()
+    for si in 0..ns {
+        let sj = (si + 1) % ns
+        m.add_tri(south, first[sj], first[si])
+    }
+    // Middle bands
+    for ri in 0..(ring_ids.len() - 1) {
+        for si in 0..ns {
+            let sj = (si + 1) % ns
+            m.add_quad(ring_ids[ri][si], ring_ids[ri][sj], ring_ids[ri + 1][sj], ring_ids[ri + 1][si])
+        }
+    }
+    // North cap
+    let last = ring_ids[ring_ids.len() - 1].clone()
+    for si in 0..ns {
+        let sj = (si + 1) % ns
+        m.add_tri(north, last[si], last[sj])
+    }
+    m
+}
+
+/// Create a watertight torus lying in the XY plane around the Z axis.
+pub fn make_torus(major_r: f64, minor_r: f64, major_segs: u64, minor_segs: u64) -> cad_math.TriMesh {
+    let n_maj = std.num.max(major_segs, 8)
+    let n_min = std.num.max(minor_segs, 6)
+    let r_maj = std.f64.max(major_r, 1.0e-3)
+    let r_min = std.f64.max(minor_r, 1.0e-4)
+    let m = cad_math.TriMesh.new()
+    let rings: Vec<Vec<u64>> = []
+    for i in 0..n_maj {
+        let u = std.f64.TAU * i.to_f64() / n_maj.to_f64()
+        let cu = std.f64.cos(u)
+        let su = std.f64.sin(u)
+        let ring: Vec<u64> = []
+        for j in 0..n_min {
+            let v = std.f64.TAU * j.to_f64() / n_min.to_f64()
+            let cv = std.f64.cos(v)
+            let sv = std.f64.sin(v)
+            let rad = r_maj + r_min * cv
+            ring.push(m.add_vert(cad_math.Vec3.new(rad * cu, rad * su, r_min * sv)))
+        }
+        rings.push(move ring)
+    }
+    for i in 0..n_maj {
+        let ni = (i + 1) % n_maj
+        for j in 0..n_min {
+            let nj = (j + 1) % n_min
+            m.add_quad(rings[i][j], rings[ni][j], rings[ni][nj], rings[i][nj])
+        }
+    }
+    m
+}
+
+priv fn point_in_tri_2d(p: cad_math.Vec2, a: cad_math.Vec2, b: cad_math.Vec2, c: cad_math.Vec2) -> bool {
+    let c1 = b.sub(a).cross(p.sub(a))
+    let c2 = c.sub(b).cross(p.sub(b))
+    let c3 = a.sub(c).cross(p.sub(c))
+    c1 >= -1.0e-9 && c2 >= -1.0e-9 && c3 >= -1.0e-9
+}
+
+/// Triangulate a simple 2D CCW polygon via ear clipping. Returns index triples into `poly`.
+pub fn triangulate_polygon_2d(poly: Vec<cad_math.Vec2>) -> Vec<cad_math.TriIdx> {
+    let out: Vec<cad_math.TriIdx> = []
+    if poly.len() < 3 { return out }
+    let idx: Vec<u64> = []
+    for i in 0..poly.len() { idx.push(i) }
+    let guard = poly.len() * poly.len() + 4
+    let step: u64 = 0
+    while idx.len() > 3 && step < guard {
+        step += 1
+        let n = idx.len()
+        let clipped = for i in 0..n {
+            let ip = idx[(i + n - 1) % n]
+            let ic = idx[i]
+            let inext = idx[(i + 1) % n]
+            let a = poly[ip]
+            let b = poly[ic]
+            let c = poly[inext]
+            if b.sub(a).cross(c.sub(a)) <= 1.0e-10 { continue }
+            let contains_other = for k in 0..n {
+                let ik = idx[k]
+                if ik == ip || ik == ic || ik == inext { continue }
+                if point_in_tri_2d(poly[ik], a, b, c) { break true }
+            } else { false }
+            if !contains_other {
+                out.push(cad_math.TriIdx { a: ip, b: ic, c: inext })
+                let next_idx: Vec<u64> = []
+                for k in 0..n {
+                    if k != i { next_idx.push(idx[k]) }
+                }
+                idx = move next_idx
+                break true
+            }
+        } else { false }
+        if !clipped { break }
+    }
+    if idx.len() == 3 {
+        out.push(cad_math.TriIdx { a: idx[0], b: idx[1], c: idx[2] })
+    }
+    out
+}
+
+/// Extrude a closed 2D CCW profile along the sketch plane normal by `depth` into a watertight solid.
+pub fn extrude_profile(profile: Vec<cad_math.Vec2>, depth: f64, plane: cad_sketch.SketchPlane, offset: f64) -> cad_math.TriMesh {
+    let m = cad_math.TriMesh.new()
+    if profile.len() < 3 || std.f64.abs(depth) <= cad_math.EPS { return m }
+    let ccw = cad_sketch.ensure_ccw(profile)
+    let n = ccw.len()
+    let cap_tris = triangulate_polygon_2d(ccw)
+    let d0 = if depth >= 0.0 { offset } else { offset + depth }
+    let d1 = if depth >= 0.0 { offset + depth } else { offset }
+    let bot: Vec<u64> = []
+    let top: Vec<u64> = []
+    for p in ccw {
+        bot.push(m.add_vert(plane.to_3d(p.x, p.y, d0)))
+        top.push(m.add_vert(plane.to_3d(p.x, p.y, d1)))
+    }
+    // Check basis handedness for sketch plane so normals always point outward.
+    let u_vec = plane.to_3d(1.0, 0.0, 0.0).sub(plane.to_3d(0.0, 0.0, 0.0))
+    let v_vec = plane.to_3d(0.0, 1.0, 0.0).sub(plane.to_3d(0.0, 0.0, 0.0))
+    let flip = u_vec.cross(v_vec).dot(plane.normal()) < 0.0
+    for t in cap_tris {
+        if !flip {
+            m.add_tri(bot[t.a], bot[t.c], bot[t.b])
+            m.add_tri(top[t.a], top[t.b], top[t.c])
+        } else {
+            m.add_tri(bot[t.a], bot[t.b], bot[t.c])
+            m.add_tri(top[t.a], top[t.c], top[t.b])
+        }
+    }
+    for i in 0..n {
+        let j = (i + 1) % n
+        if !flip {
+            m.add_quad(bot[i], bot[j], top[j], top[i])
+        } else {
+            m.add_quad(bot[i], top[i], top[j], bot[j])
+        }
+    }
+    m
+}
+
+/// Revolve a 2D closed profile (`x >= 0` radial distance from Z axis, `y` height along Z) around the Z axis.
+pub fn revolve_profile(profile: Vec<cad_math.Vec2>, angle_deg: f64, segments: u64) -> cad_math.TriMesh {
+    let m = cad_math.TriMesh.new()
+    if profile.len() < 3 || std.f64.abs(angle_deg) <= 1.0e-3 { return m }
+    let ccw = cad_sketch.ensure_ccw(profile)
+    let n = ccw.len()
+    let clamped_deg = std.f64.clamp(std.f64.abs(angle_deg), 1.0, 360.0)
+    let full = clamped_deg >= 359.999
+    let segs = std.num.max(segments, 8)
+    let sweep = cad_math.deg_to_rad(clamped_deg)
+    let ring_count = if full { segs } else { segs + 1 }
+    let rings: Vec<Vec<u64>> = []
+    for s in 0..ring_count {
+        let theta = sweep * s.to_f64() / segs.to_f64()
+        let ct = std.f64.cos(theta)
+        let st = std.f64.sin(theta)
+        let ring: Vec<u64> = []
+        for p in ccw {
+            let r = std.f64.max(p.x, 0.0)
+            ring.push(m.add_vert(cad_math.Vec3.new(r * ct, r * st, p.y)))
+        }
+        rings.push(move ring)
+    }
+    for s in 0..segs {
+        let ns = if full { (s + 1) % segs } else { s + 1 }
+        for i in 0..n {
+            let j = (i + 1) % n
+            m.add_quad(rings[s][i], rings[s][j], rings[ns][j], rings[ns][i])
+        }
+    }
+    if !full {
+        let cap_tris = triangulate_polygon_2d(ccw)
+        let first = rings[0].clone()
+        let last = rings[ring_count - 1].clone()
+        for t in cap_tris {
+            m.add_tri(first[t.a], first[t.c], first[t.b])
+            m.add_tri(last[t.a], last[t.b], last[t.c])
+        }
+    }
+    // Guarantee positive outward orientation via signed volume check.
+    let vol6: f64 = 0.0
+    for t in m.tris {
+        let a = m.verts[t.a]
+        let b = m.verts[t.b]
+        let c = m.verts[t.c]
+        vol6 += a.dot(b.cross(c))
+    }
+    if vol6 < 0.0 { m.flip_normals() } else { m }
+}

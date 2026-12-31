@@ -1,0 +1,152 @@
+/// Indexed 3D triangle meshes and exact closed-surface mass properties.
+namespace cad_math
+
+/// Indexed triangle referencing three vertex indices in a `TriMesh`.
+@derive(Copy, std.Json)
+pub struct TriIdx {
+    pub a: u64
+    pub b: u64
+    pub c: u64
+}
+
+/// Flat-vertex triangle with precomputed outward unit normal.
+@derive(Copy)
+pub struct Tri {
+    pub a: Vec3
+    pub b: Vec3
+    pub c: Vec3
+    pub normal: Vec3
+}
+
+/// Indexed triangle mesh representing a 3D solid or surface.
+@derive(std.Json)
+pub struct TriMesh {
+    pub verts: Vec<Vec3> = []
+    pub tris: Vec<TriIdx> = []
+}
+
+/// Geometric mass properties computed from a closed triangle mesh.
+@derive(Copy, std.Json)
+pub struct MassProps {
+    pub volume: f64
+    pub surface_area: f64
+    pub centroid: Vec3
+    pub bounds: Aabb3
+    pub vert_count: u64
+    pub tri_count: u64
+}
+
+pub fn TriMesh.new() -> TriMesh { TriMesh {} }
+
+pub fn TriMesh.is_empty(m: TriMesh) -> bool { m.tris.is_empty() }
+
+pub fn TriMesh.add_vert(mut m: TriMesh, p: Vec3) -> u64 {
+    let id = m.verts.len()
+    m.verts.push(p)
+    id
+}
+
+pub fn TriMesh.add_tri(mut m: TriMesh, a: u64, b: u64, c: u64) {
+    if a != b && b != c && c != a && a < m.verts.len() && b < m.verts.len() && c < m.verts.len() {
+        m.tris.push(TriIdx { a, b, c })
+    }
+}
+
+pub fn TriMesh.add_quad(mut m: TriMesh, a: u64, b: u64, c: u64, d: u64) {
+    m.add_tri(a, b, c)
+    m.add_tri(a, c, d)
+}
+
+pub fn TriMesh.push_tri_points(mut m: TriMesh, a: Vec3, b: Vec3, c: Vec3) {
+    let ia = m.add_vert(a)
+    let ib = m.add_vert(b)
+    let ic = m.add_vert(c)
+    m.add_tri(ia, ib, ic)
+}
+
+pub fn TriMesh.tri_at(m: TriMesh, idx: u64) -> Tri {
+    let t = m.tris[idx]
+    let a = m.verts[t.a]
+    let b = m.verts[t.b]
+    let c = m.verts[t.c]
+    let n = b.sub(a).cross(c.sub(a)).norm()
+    Tri { a, b, c, normal: n }
+}
+
+pub fn TriMesh.append(mut m: TriMesh, other: TriMesh) {
+    let base = m.verts.len()
+    for v in other.verts { m.verts.push(v) }
+    for t in other.tris { m.tris.push(TriIdx { a: t.a + base, b: t.b + base, c: t.c + base }) }
+}
+
+pub fn TriMesh.transform(m: TriMesh, xform: Mat4) -> TriMesh {
+    let out = TriMesh.new()
+    for v in m.verts { out.verts.push(xform.transform_point(v)) }
+    for t in m.tris { out.tris.push(t) }
+    out
+}
+
+pub fn TriMesh.flip_normals(m: TriMesh) -> TriMesh {
+    let out = TriMesh.new()
+    for v in m.verts { out.verts.push(v) }
+    for t in m.tris { out.tris.push(TriIdx { a: t.a, b: t.c, c: t.b }) }
+    out
+}
+
+pub fn TriMesh.bounds(m: TriMesh) -> Aabb3 {
+    let b = Aabb3.empty()
+    for v in m.verts { b.expand_point(v) }
+    b
+}
+
+/// Compute exact signed volume, surface area, centroid, and bounding box of a closed triangle mesh.
+/// Uses the divergence theorem (signed tetrahedra from the origin).
+pub fn TriMesh.mass_props(m: TriMesh) -> MassProps {
+    let bounds = m.bounds()
+    let vol6: f64 = 0.0
+    let area2: f64 = 0.0
+    let cx: f64 = 0.0
+    let cy: f64 = 0.0
+    let cz: f64 = 0.0
+    for t in m.tris {
+        let a = m.verts[t.a]
+        let b = m.verts[t.b]
+        let c = m.verts[t.c]
+        let cross = b.sub(a).cross(c.sub(a))
+        area2 += cross.len()
+        let v6 = a.dot(b.cross(c))
+        vol6 += v6
+        cx += v6 * (a.x + b.x + c.x) * 0.25
+        cy += v6 * (a.y + b.y + c.y) * 0.25
+        cz += v6 * (a.z + b.z + c.z) * 0.25
+    }
+    let volume = std.f64.abs(vol6) / 6.0
+    let centroid = if std.f64.abs(vol6) > EPS {
+        Vec3.new(cx / vol6, cy / vol6, cz / vol6)
+    } else {
+        bounds.center()
+    }
+    MassProps {
+        volume
+        surface_area: area2 * 0.5
+        centroid
+        bounds
+        vert_count: m.verts.len()
+        tri_count: m.tris.len()
+    }
+}
+
+/// Closest ray hit across all triangles in the mesh.
+pub fn TriMesh.ray_hit(m: TriMesh, r: Ray) -> Option<f64> {
+    let best: Option<f64> = .None
+    for t in m.tris {
+        if r.intersect_triangle(m.verts[t.a], m.verts[t.b], m.verts[t.c]) is .Some(d) {
+            if best is .Some(cur) {
+                if d < cur { best = .Some(d) }
+            } else {
+                best = .Some(d)
+            }
+        }
+    }
+    best
+}

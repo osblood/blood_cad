@@ -1,0 +1,17 @@
+target/
+.blood/
+.hero/
+.lab-build.lock
+__pycache__/
+.DS_Store
+*.log
+
+# Shared libraries mirrored by `make libs` from ../blood_lib and ../poraui.
+/lib/*
+# Libraries belonging to this repository (listed in lib.own).
+!/lib/cad_math/
+!/lib/cad_sketch/
+!/lib/cad_kernel/
+!/lib/cad_render/
+!/lib/cad_io/
+!/lib/cad_engine/

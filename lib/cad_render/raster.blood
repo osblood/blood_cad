@@ -1,0 +1,519 @@
+/// Pure-Blood 3D software z-buffered viewport renderer and GPU canvas projection helpers.
+namespace cad_render
+
+/// Viewport shading & display mode.
+@derive(Copy, Eq, std.Json)
+pub enum DisplayMode {
+    Shaded
+    ShadedEdges
+    Wireframe
+    XRay
+    Gooch
+}
+
+/// Studio background palette for the 3D viewport.
+@derive(Copy, Eq, std.Json)
+pub enum RenderTheme {
+    Dark
+    Light
+}
+
+/// RGBA8 rendered frame buffer suitable for PNG encoding or GPU texture upload.
+pub struct FrameBuffer {
+    pub width: u32
+    pub height: u32
+    pub pixels: Vec<u8>
+}
+
+/// Projected 2D triangle ready for GPU vector canvas rendering (painter's algorithm sorted).
+@derive(Copy)
+pub struct CanvasTri {
+    pub x0: f32
+    pub y0: f32
+    pub x1: f32
+    pub y1: f32
+    pub x2: f32
+    pub y2: f32
+    pub depth: f64
+    pub r: u8
+    pub g: u8
+    pub b: u8
+    pub a: u8
+}
+
+/// Projected 2D line segment ready for GPU vector canvas rendering.
+@derive(Copy)
+pub struct CanvasLine {
+    pub x0: f32
+    pub y0: f32
+    pub x1: f32
+    pub y1: f32
+    pub r: u8
+    pub g: u8
+    pub b: u8
+    pub a: u8
+    pub width: f32
+}
+
+/// Complete vector-projected 3D scene for instant native GPU canvas rendering in PoraUI.
+pub struct CanvasScene {
+    pub grid: Vec<CanvasLine> = []
+    pub tris: Vec<CanvasTri> = []
+    pub edges: Vec<CanvasLine> = []
+    pub sketch_lines: Vec<CanvasLine> = []
+    pub triad: Vec<CanvasLine> = []
+}
+
+priv fn clamp_u8(v: f64) -> u8 {
+    std.f64.clamp(std.f64.round(v), 0.0, 255.0).to_u8()
+}
+
+/// Compute 3-point studio Phong or technical Gooch shading for a surface normal and base color.
+pub fn shade_surface(
+    normal: cad_math.Vec3,
+    view_dir: cad_math.Vec3,
+    base: cad_kernel.Rgb,
+    mode: DisplayMode,
+    theme: RenderTheme,
+) -> (u8, u8, u8) {
+    let n = if normal.dot(view_dir) < 0.0 { normal.neg() } else { normal }
+    let key_dir = cad_math.Vec3.new(0.48, -0.58, 0.66).norm()
+    let fill_dir = cad_math.Vec3.new(-0.62, 0.42, 0.35).norm()
+    let rim_dir = cad_math.Vec3.new(0.10, 0.85, 0.45).norm()
+
+    let ndl_key = std.f64.max(n.dot(key_dir), 0.0)
+    let ndl_fill = std.f64.max(n.dot(fill_dir), 0.0)
+    let ndl_rim = std.f64.max(n.dot(rim_dir), 0.0)
+
+    if mode == .Gooch {
+        // Technical illustration cool-to-warm Gooch shading
+        let t = (n.dot(key_dir) + 1.0) * 0.5
+        let cool_r = 42.0 + base.r.to_f64() * 0.32
+        let cool_g = 68.0 + base.g.to_f64() * 0.35
+        let cool_b = 128.0 + base.b.to_f64() * 0.42
+        let warm_r = 148.0 + base.r.to_f64() * 0.48
+        let warm_g = 126.0 + base.g.to_f64() * 0.45
+        let warm_b = 88.0 + base.b.to_f64() * 0.32
+        return (
+            clamp_u8(cool_r + (warm_r - cool_r) * t),
+            clamp_u8(cool_g + (warm_g - cool_g) * t),
+            clamp_u8(cool_b + (warm_b - cool_b) * t),
+        )
+    }
+
+    let half_v = key_dir.add(view_dir).norm()
+    let spec_dot = std.f64.max(n.dot(half_v), 0.0)
+    let spec = spec_dot * spec_dot * spec_dot * spec_dot * spec_dot * spec_dot * 0.28
+    let amb = if theme == .Dark { 0.24 } else { 0.32 }
+    let diff = amb + ndl_key * 0.64 + ndl_fill * 0.22 + ndl_rim * 0.14
+    let r = base.r.to_f64() * diff + spec * 255.0
+    let g = base.g.to_f64() * diff + spec * 255.0
+    let b = base.b.to_f64() * diff + spec * 255.0
+    (clamp_u8(r), clamp_u8(g), clamp_u8(b))
+}
+
+priv fn put_pixel_blend(mut pixels: Vec<u8>, w: u32, h: u32, x: i64, y: i64, r: u8, g: u8, b: u8, alpha: f64) {
+    if x < 0 || y < 0 || x >= w.to_i64() || y >= h.to_i64() { return }
+    let idx = (y.to_u64() * w.to_u64() + x.to_u64()) * 4
+    if alpha >= 0.999 {
+        pixels[idx] = r
+        pixels[idx + 1] = g
+        pixels[idx + 2] = b
+        pixels[idx + 3] = 255u8
+    } else {
+        let inv = 1.0 - alpha
+        pixels[idx] = clamp_u8(r.to_f64() * alpha + pixels[idx].to_f64() * inv)
+        pixels[idx + 1] = clamp_u8(g.to_f64() * alpha + pixels[idx + 1].to_f64() * inv)
+        pixels[idx + 2] = clamp_u8(b.to_f64() * alpha + pixels[idx + 2].to_f64() * inv)
+        pixels[idx + 3] = 255u8
+    }
+}
+
+priv fn draw_line_2d(
+    mut pixels: Vec<u8>,
+    mut zbuf: Vec<f64>,
+    w: u32,
+    h: u32,
+    p0: cad_math.Vec3,
+    p1: cad_math.Vec3,
+    r: u8,
+    g: u8,
+    b: u8,
+    alpha: f64,
+    depth_test: bool,
+    z_bias: f64,
+) {
+    let dx = p1.x - p0.x
+    let dy = p1.y - p0.y
+    let steps_f = std.f64.max(std.f64.abs(dx), std.f64.abs(dy))
+    let steps = std.num.min(std.f64.ceil(steps_f).to_u64(), 4096)
+    if steps == 0 {
+        put_pixel_blend(mut pixels, w, h, std.f64.round(p0.x).to_i64(), std.f64.round(p0.y).to_i64(), r, g, b, alpha)
+        return
+    }
+    let inv = 1.0 / steps.to_f64()
+    for s in 0..=steps {
+        let t = s.to_f64() * inv
+        let x = std.f64.round(p0.x + dx * t).to_i64()
+        let y = std.f64.round(p0.y + dy * t).to_i64()
+        if x < 0 || y < 0 || x >= w.to_i64() || y >= h.to_i64() { continue }
+        let z = p0.z + (p1.z - p0.z) * t - z_bias
+        let p_idx = y.to_u64() * w.to_u64() + x.to_u64()
+        if !depth_test || z <= zbuf[p_idx] {
+            if depth_test { zbuf[p_idx] = z }
+            put_pixel_blend(mut pixels, w, h, x, y, r, g, b, alpha)
+        }
+    }
+}
+
+priv fn edge_fn(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) -> f64 {
+    (cx - ax) * (by - ay) - (cy - ay) * (bx - ax)
+}
+
+priv fn raster_tri(
+    mut pixels: Vec<u8>,
+    mut zbuf: Vec<f64>,
+    w: u32,
+    h: u32,
+    p0: cad_math.Vec3,
+    p1: cad_math.Vec3,
+    p2: cad_math.Vec3,
+    r: u8,
+    g: u8,
+    b: u8,
+    alpha: f64,
+    write_z: bool,
+) {
+    let area = edge_fn(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y)
+    if std.f64.abs(area) < 1.0e-5 { return }
+    let inv_area = 1.0 / area
+    let min_x = std.f64.max(0.0, std.f64.floor(std.f64.min(p0.x, std.f64.min(p1.x, p2.x)))).to_i64()
+    let max_x = std.f64.min((w - 1).to_f64(), std.f64.ceil(std.f64.max(p0.x, std.f64.max(p1.x, p2.x)))).to_i64()
+    let min_y = std.f64.max(0.0, std.f64.floor(std.f64.min(p0.y, std.f64.min(p1.y, p2.y)))).to_i64()
+    let max_y = std.f64.min((h - 1).to_f64(), std.f64.ceil(std.f64.max(p0.y, std.f64.max(p1.y, p2.y)))).to_i64()
+    if min_x > max_x || min_y > max_y { return }
+
+    let y = min_y
+    while y <= max_y {
+        let py = y.to_f64() + 0.5
+        let x = min_x
+        while x <= max_x {
+            let px = x.to_f64() + 0.5
+            let w0 = edge_fn(p1.x, p1.y, p2.x, p2.y, px, py) * inv_area
+            let w1 = edge_fn(p2.x, p2.y, p0.x, p0.y, px, py) * inv_area
+            let w2 = edge_fn(p0.x, p0.y, p1.x, p1.y, px, py) * inv_area
+            if w0 >= -1.0e-5 && w1 >= -1.0e-5 && w2 >= -1.0e-5 {
+                let z = w0 * p0.z + w1 * p1.z + w2 * p2.z
+                let p_idx = y.to_u64() * w.to_u64() + x.to_u64()
+                if z < zbuf[p_idx] {
+                    if write_z { zbuf[p_idx] = z }
+                    put_pixel_blend(mut pixels, w, h, x, y, r, g, b, alpha)
+                }
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+priv fn quant_key(v: cad_math.Vec3) -> str {
+    let x = std.f64.round(v.x * 100.0).to_i64()
+    let y = std.f64.round(v.y * 100.0).to_i64()
+    let z = std.f64.round(v.z * 100.0).to_i64()
+    "$x,$y,$z"
+}
+
+priv fn edge_key(a: cad_math.Vec3, b: cad_math.Vec3) -> str {
+    let ka = quant_key(a)
+    let kb = quant_key(b)
+    if std.text.cmp(ka, kb) == Ordering.Less { "$ka|$kb" } else { "$kb|$ka" }
+}
+
+priv struct FeatureEdge {
+    a: cad_math.Vec3
+    b: cad_math.Vec3
+    n0: cad_math.Vec3
+    sharp: bool
+}
+
+/// Extract only true mechanical crease / boundary edges (dihedral > ~20 deg) to avoid internal triangulation clutter.
+priv fn extract_feature_edges(mesh: cad_math.TriMesh) -> Vec<(cad_math.Vec3, cad_math.Vec3)> {
+    let edges: Vec<FeatureEdge> = []
+    let lookup = Map.new<str, u64>()
+    for ti in 0..mesh.tris.len() {
+        let tri = mesh.tri_at(ti)
+        let pairs: [(cad_math.Vec3, cad_math.Vec3); 3] = [(tri.a, tri.b), (tri.b, tri.c), (tri.c, tri.a)]
+        for (p0, p1) in pairs {
+            if p0.dist(p1) <= 1.0e-5 { continue }
+            let k = edge_key(p0, p1)
+            if lookup.lookup(k) is .Some(idx) {
+                let d = edges[idx].n0.dot(tri.normal)
+                // Coplanar or nearly smooth shared edge -> hide internal triangulation diagonal
+                edges[idx].sharp = d < 0.94
+            } else {
+                let idx = edges.len()
+                edges.push(FeatureEdge { a: p0, b: p1, n0: tri.normal, sharp: true })
+                lookup.insert(move k, idx)
+            }
+        }
+    }
+    let out: Vec<(cad_math.Vec3, cad_math.Vec3)> = []
+    for e in edges {
+        if e.sharp { out.push((e.a, e.b)) }
+    }
+    out
+}
+
+/// Render a CAD document rebuild result (plus optional active 2D sketch overlay) into an RGBA8 `FrameBuffer`.
+pub fn render_viewport(
+    bodies: Vec<cad_kernel.PartBody>,
+    sketches: Vec<cad_sketch.Sketch>,
+    cam: Camera,
+    mode: DisplayMode,
+    theme: RenderTheme,
+    width: u32,
+    height: u32,
+) -> FrameBuffer {
+    let w = std.num.max(width, 16)
+    let h = std.num.max(height, 16)
+    let count = w.to_u64() * h.to_u64()
+    let pixels = Vec.filled<u8>(count * 4, 255u8)
+    let zbuf = Vec.filled<f64>(count, 10.0)
+
+    // Vertical studio gradient background
+    let (top_r, top_g, top_b, bot_r, bot_g, bot_b): (f64, f64, f64, f64, f64, f64) = if theme == .Dark {
+        (22.0, 26.0, 34.0, 14.0, 17.0, 23.0)
+    } else {
+        (238.0, 242.0, 248.0, 218.0, 226.0, 236.0)
+    }
+    for y in 0..h.to_u64() {
+        let t = y.to_f64() / h.to_f64()
+        let rr = clamp_u8(top_r + (bot_r - top_r) * t)
+        let gg = clamp_u8(top_g + (bot_g - top_g) * t)
+        let bb = clamp_u8(top_b + (bot_b - top_b) * t)
+        let row_off = y * w.to_u64() * 4
+        for x in 0..w.to_u64() {
+            let idx = row_off + x * 4
+            pixels[idx] = rr
+            pixels[idx + 1] = gg
+            pixels[idx + 2] = bb
+            pixels[idx + 3] = 255u8
+        }
+    }
+
+    let wf = w.to_f64()
+    let hf = h.to_f64()
+    let vp = cam.view_proj(wf / hf)
+    let eye = cam.eye()
+
+    // Ground grid on Z = 0 plane
+    let grid_step: f64 = 10.0
+    let grid_half: i64 = 6
+    let (gr, gg, gb) = if theme == .Dark { (44u8, 52u8, 66u8) } else { (186u8, 196u8, 208u8) }
+    let gi: i64 = -grid_half
+    while gi <= grid_half {
+        let c = gi.to_f64() * grid_step
+        let lim = grid_half.to_f64() * grid_step
+        let (lr, lg, lb) = if gi == 0 {
+            if theme == .Dark { (78u8, 92u8, 114u8) } else { (140u8, 152u8, 168u8) }
+        } else { (gr, gg, gb) }
+        if project_point(vp, cad_math.Vec3.new(-lim, c, 0.0), wf, hf) is .Some(a) &&
+           project_point(vp, cad_math.Vec3.new(lim, c, 0.0), wf, hf) is .Some(b) {
+            draw_line_2d(mut pixels, mut zbuf, w, h, a, b, lr, lg, lb, 0.7, true, 0.0)
+        }
+        if project_point(vp, cad_math.Vec3.new(c, -lim, 0.0), wf, hf) is .Some(a) &&
+           project_point(vp, cad_math.Vec3.new(c, lim, 0.0), wf, hf) is .Some(b) {
+            draw_line_2d(mut pixels, mut zbuf, w, h, a, b, lr, lg, lb, 0.7, true, 0.0)
+        }
+        gi += 1
+    }
+
+    // Draw world origin X/Y/Z guide axes
+    if project_point(vp, cad_math.Vec3.zero(), wf, hf) is .Some(o) {
+        if project_point(vp, cad_math.Vec3.new(28.0, 0.0, 0.0), wf, hf) is .Some(px) {
+            draw_line_2d(mut pixels, mut zbuf, w, h, o, px, 224u8, 86u8, 86u8, 0.9, true, 0.0005)
+        }
+        if project_point(vp, cad_math.Vec3.new(0.0, 28.0, 0.0), wf, hf) is .Some(py) {
+            draw_line_2d(mut pixels, mut zbuf, w, h, o, py, 86u8, 204u8, 118u8, 0.9, true, 0.0005)
+        }
+        if project_point(vp, cad_math.Vec3.new(0.0, 0.0, 28.0), wf, hf) is .Some(pz) {
+            draw_line_2d(mut pixels, mut zbuf, w, h, o, pz, 92u8, 156u8, 240u8, 0.9, true, 0.0005)
+        }
+    }
+
+    // Solid bodies
+    let (er, eg, eb) = if theme == .Dark { (22u8, 30u8, 42u8) } else { (38u8, 48u8, 64u8) }
+    for body in bodies {
+        for ti in 0..body.mesh.tris.len() {
+            let tri = body.mesh.tri_at(ti)
+            let center = tri.a.add(tri.b).add(tri.c).scale(1.0 / 3.0)
+            let view_dir = eye.sub(center).norm()
+            let .Some(s0) = project_point(vp, tri.a, wf, hf) else { continue }
+            let .Some(s1) = project_point(vp, tri.b, wf, hf) else { continue }
+            let .Some(s2) = project_point(vp, tri.c, wf, hf) else { continue }
+
+            if mode != .Wireframe {
+                let (sr, sg, sb) = shade_surface(tri.normal, view_dir, body.color, mode, theme)
+                let alpha = if mode == .XRay { 0.38 } else { 1.0 }
+                let write_z = mode != .XRay
+                raster_tri(mut pixels, mut zbuf, w, h, s0, s1, s2, sr, sg, sb, alpha, write_z)
+            }
+        }
+        if mode == .Wireframe || mode == .ShadedEdges || mode == .XRay || mode == .Gooch {
+            let f_edges = extract_feature_edges(body.mesh)
+            let (lr, lg, lb, la, dt): (u8, u8, u8, f64, bool) = if mode == .Wireframe {
+                if theme == .Dark { (120u8, 198u8, 250u8, 0.9, false) } else { (28u8, 96u8, 184u8, 0.9, false) }
+            } else { (er, eg, eb, 0.8, true) }
+            for (ea, eb_pt) in f_edges {
+                if project_point(vp, ea, wf, hf) is .Some(pa) && project_point(vp, eb_pt, wf, hf) is .Some(pb) {
+                    draw_line_2d(mut pixels, mut zbuf, w, h, pa, pb, lr, lg, lb, la, dt, 0.002)
+                }
+            }
+        }
+    }
+
+    // 2D Sketch overlays (drawn in bright amber/cyan)
+    for sk in sketches {
+        let prof = sk.to_closed_profile(32)
+        if prof.len() >= 2 {
+            for i in 0..prof.len() {
+                let j = (i + 1) % prof.len()
+                let a3 = sk.plane.to_3d(prof[i].x, prof[i].y, sk.offset)
+                let b3 = sk.plane.to_3d(prof[j].x, prof[j].y, sk.offset)
+                if project_point(vp, a3, wf, hf) is .Some(pa) && project_point(vp, b3, wf, hf) is .Some(pb) {
+                    draw_line_2d(mut pixels, mut zbuf, w, h, pa, pb, 250u8, 196u8, 64u8, 1.0, false, 0.0)
+                }
+            }
+        }
+    }
+
+    // Corner XYZ Orientation Triad (bottom-left)
+    let triad_cx: f64 = 46.0
+    let triad_cy: f64 = hf - 46.0
+    let vm = cam.view_matrix()
+    let to = cad_math.Vec3.new(triad_cx, triad_cy, 0.0)
+    let dx = vm.transform_dir(cad_math.Vec3.unit_x())
+    let dy = vm.transform_dir(cad_math.Vec3.unit_y())
+    let dz = vm.transform_dir(cad_math.Vec3.unit_z())
+    draw_line_2d(mut pixels, mut zbuf, w, h, to, cad_math.Vec3.new(triad_cx + dx.x * 26.0, triad_cy - dx.y * 26.0, 0.0), 236u8, 88u8, 88u8, 1.0, false, 0.0)
+    draw_line_2d(mut pixels, mut zbuf, w, h, to, cad_math.Vec3.new(triad_cx + dy.x * 26.0, triad_cy - dy.y * 26.0, 0.0), 88u8, 214u8, 124u8, 1.0, false, 0.0)
+    draw_line_2d(mut pixels, mut zbuf, w, h, to, cad_math.Vec3.new(triad_cx + dz.x * 26.0, triad_cy - dz.y * 26.0, 0.0), 94u8, 166u8, 248u8, 1.0, false, 0.0)
+
+    FrameBuffer { width: w, height: h, pixels }
+}
+
+/// Encode an RGBA8 `FrameBuffer` into PNG bytes using Blood's first-party `image` package.
+pub fn FrameBuffer.to_png(fb: FrameBuffer) -> Vec<u8> fails { image.Error } {
+    image.png_encode(image.Image { w: fb.width, h: fb.height, pixels: fb.pixels.clone() })?
+}
+
+/// Project the 3D scene into depth-sorted triangles and lines for native GPU `ui.canvas.Ctx` rendering.
+pub fn project_scene_for_canvas(
+    bodies: Vec<cad_kernel.PartBody>,
+    sketches: Vec<cad_sketch.Sketch>,
+    cam: Camera,
+    mode: DisplayMode,
+    theme: RenderTheme,
+    width: f64,
+    height: f64,
+) -> CanvasScene {
+    let scene = CanvasScene {}
+    let wf = std.f64.max(width, 16.0)
+    let hf = std.f64.max(height, 16.0)
+    let vp = cam.view_proj(wf / hf)
+    let eye = cam.eye()
+
+    // Ground grid
+    let (gr, gg, gb) = if theme == .Dark { (48u8, 56u8, 72u8) } else { (190u8, 198u8, 212u8) }
+    let gi: i64 = -6
+    while gi <= 6 {
+        let c = gi.to_f64() * 10.0
+        let lim: f64 = 60.0
+        let (lr, lg, lb) = if gi == 0 {
+            if theme == .Dark { (82u8, 96u8, 120u8) } else { (140u8, 150u8, 168u8) }
+        } else { (gr, gg, gb) }
+        if project_point(vp, cad_math.Vec3.new(-lim, c, 0.0), wf, hf) is .Some(a) &&
+           project_point(vp, cad_math.Vec3.new(lim, c, 0.0), wf, hf) is .Some(b) {
+            scene.grid.push(CanvasLine { x0: a.x.to_f32(), y0: a.y.to_f32(), x1: b.x.to_f32(), y1: b.y.to_f32(), r: lr, g: lg, b: lb, a: 180u8, width: 1.0 })
+        }
+        if project_point(vp, cad_math.Vec3.new(c, -lim, 0.0), wf, hf) is .Some(a) &&
+           project_point(vp, cad_math.Vec3.new(c, lim, 0.0), wf, hf) is .Some(b) {
+            scene.grid.push(CanvasLine { x0: a.x.to_f32(), y0: a.y.to_f32(), x1: b.x.to_f32(), y1: b.y.to_f32(), r: lr, g: lg, b: lb, a: 180u8, width: 1.0 })
+        }
+        gi += 1
+    }
+
+    // Solid triangles (painter-sorted back-to-front by centroid depth)
+    let (er, eg, eb) = if theme == .Dark { (20u8, 28u8, 40u8) } else { (48u8, 58u8, 72u8) }
+    for body in bodies {
+        for ti in 0..body.mesh.tris.len() {
+            let tri = body.mesh.tri_at(ti)
+            let center = tri.a.add(tri.b).add(tri.c).scale(1.0 / 3.0)
+            let view_dir = eye.sub(center).norm()
+            if mode != .Wireframe && mode != .XRay && tri.normal.dot(view_dir) < -0.05 { continue }
+            let .Some(s0) = project_point(vp, tri.a, wf, hf) else { continue }
+            let .Some(s1) = project_point(vp, tri.b, wf, hf) else { continue }
+            let .Some(s2) = project_point(vp, tri.c, wf, hf) else { continue }
+            let depth = (s0.z + s1.z + s2.z) / 3.0
+            if mode != .Wireframe {
+                let (sr, sg, sb) = shade_surface(tri.normal, view_dir, body.color, mode, theme)
+                let alpha = if mode == .XRay { 96u8 } else { 255u8 }
+                scene.tris.push(CanvasTri {
+                    x0: s0.x.to_f32(), y0: s0.y.to_f32(),
+                    x1: s1.x.to_f32(), y1: s1.y.to_f32(),
+                    x2: s2.x.to_f32(), y2: s2.y.to_f32(),
+                    depth, r: sr, g: sg, b: sb, a: alpha,
+                })
+            }
+        }
+        if mode == .Wireframe || mode == .ShadedEdges || mode == .XRay || mode == .Gooch {
+            let f_edges = extract_feature_edges(body.mesh)
+            let (lr, lg, lb, la) = if mode == .Wireframe {
+                if theme == .Dark { (110u8, 196u8, 250u8, 230u8) } else { (26u8, 92u8, 178u8, 230u8) }
+            } else { (er, eg, eb, 180u8) }
+            for (ea, eb_pt) in f_edges {
+                if project_point(vp, ea, wf, hf) is .Some(pa) && project_point(vp, eb_pt, wf, hf) is .Some(pb) {
+                    scene.edges.push(CanvasLine {
+                        x0: pa.x.to_f32(), y0: pa.y.to_f32(),
+                        x1: pb.x.to_f32(), y1: pb.y.to_f32(),
+                        r: lr, g: lg, b: lb, a: la, width: 1.2,
+                    })
+                }
+            }
+        }
+    }
+    scene.tris.sort_by { a, b =>
+        if a.depth > b.depth { Ordering.Less } else if a.depth < b.depth { Ordering.Greater } else { Ordering.Equal }
+    }
+
+    // 2D Sketch overlays
+    for sk in sketches {
+        let prof = sk.to_closed_profile(32)
+        if prof.len() >= 2 {
+            for i in 0..prof.len() {
+                let j = (i + 1) % prof.len()
+                let a3 = sk.plane.to_3d(prof[i].x, prof[i].y, sk.offset)
+                let b3 = sk.plane.to_3d(prof[j].x, prof[j].y, sk.offset)
+                if project_point(vp, a3, wf, hf) is .Some(pa) && project_point(vp, b3, wf, hf) is .Some(pb) {
+                    scene.sketch_lines.push(CanvasLine {
+                        x0: pa.x.to_f32(), y0: pa.y.to_f32(), x1: pb.x.to_f32(), y1: pb.y.to_f32(),
+                        r: 250u8, g: 196u8, b: 64u8, a: 255u8, width: 2.2,
+                    })
+                }
+            }
+        }
+    }
+
+    // Orientation triad
+    let tcx: f64 = 42.0
+    let tcy: f64 = hf - 42.0
+    let vm = cam.view_matrix()
+    let dx = vm.transform_dir(cad_math.Vec3.unit_x())
+    let dy = vm.transform_dir(cad_math.Vec3.unit_y())
+    let dz = vm.transform_dir(cad_math.Vec3.unit_z())
+    scene.triad.push(CanvasLine { x0: tcx.to_f32(), y0: tcy.to_f32(), x1: (tcx + dx.x * 24.0).to_f32(), y1: (tcy - dx.y * 24.0).to_f32(), r: 238u8, g: 86u8, b: 86u8, a: 255u8, width: 2.2 })
+    scene.triad.push(CanvasLine { x0: tcx.to_f32(), y0: tcy.to_f32(), x1: (tcx + dy.x * 24.0).to_f32(), y1: (tcy - dy.y * 24.0).to_f32(), r: 86u8, g: 214u8, b: 122u8, a: 255u8, width: 2.2 })
+    scene.triad.push(CanvasLine { x0: tcx.to_f32(), y0: tcy.to_f32(), x1: (tcx + dz.x * 24.0).to_f32(), y1: (tcy - dz.y * 24.0).to_f32(), r: 92u8, g: 164u8, b: 248u8, a: 255u8, width: 2.2 })
+
+    scene
+}

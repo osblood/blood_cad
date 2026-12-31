@@ -1,0 +1,18 @@
+Blood CAD (blood_cad / hcad)
+Copyright (c) 2026 Hero Engineering / Incubaid
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Upstream Attribution
+--------------------
+
+Blood CAD is a clean-room Blood port and parametric 3D extension inspired by
+CADCraft (https://github.com/storytold/cadcraft, https://getartcraft.com/apps/cadcraft):
+
+  CADCraft
+  Copyright (c) 2026 ArtCraft Team and the CADCraft contributors.
+  Dual-licensed under the MIT License or the Apache License, Version 2.0.
+
+All Blood CAD code, 3D solid modeling kernel, constraint solver, software
+renderer, file format codecs (STL, OBJ, DXF, STEP, SVG, .bcad), and PoraUI
+desktop interface are written natively in Blood.

@@ -1,0 +1,120 @@
+/// 3D orbit/pan/zoom CAD camera supporting perspective and orthographic projections and standard view presets.
+namespace cad_render
+
+/// Standard CAD orthographic/isometric camera presets.
+@derive(Copy, Eq, std.Json)
+pub enum ViewPreset {
+    Iso
+    Front
+    Back
+    Top
+    Bottom
+    Left
+    Right
+}
+
+/// Interactive orbit camera around a 3D target point (Z-up right-handed CAD coordinates).
+@derive(Copy, std.Json)
+pub struct Camera {
+    pub yaw_deg: f64 = 45.0
+    pub pitch_deg: f64 = 32.0
+    pub distance: f64 = 120.0
+    pub target: cad_math.Vec3 = cad_math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub fov_deg: f64 = 38.0
+    pub orthographic: bool = false
+}
+
+pub fn Camera.iso() -> Camera { Camera {} }
+
+pub fn Camera.from_preset(preset: ViewPreset, distance: f64, target: cad_math.Vec3) -> Camera {
+    let d = std.f64.max(distance, 10.0)
+    match preset {
+        .Iso => Camera { yaw_deg: 42.0, pitch_deg: 30.0, distance: d, target, orthographic: false }
+        .Front => Camera { yaw_deg: 0.0, pitch_deg: 0.0, distance: d, target, orthographic: true }
+        .Back => Camera { yaw_deg: 180.0, pitch_deg: 0.0, distance: d, target, orthographic: true }
+        .Right => Camera { yaw_deg: 90.0, pitch_deg: 0.0, distance: d, target, orthographic: true }
+        .Left => Camera { yaw_deg: -90.0, pitch_deg: 0.0, distance: d, target, orthographic: true }
+        .Top => Camera { yaw_deg: 0.0, pitch_deg: 89.0, distance: d, target, orthographic: true }
+        .Bottom => Camera { yaw_deg: 0.0, pitch_deg: -89.0, distance: d, target, orthographic: true }
+    }
+}
+
+pub fn Camera.orbit(mut cam: Camera, d_yaw: f64, d_pitch: f64) {
+    cam.yaw_deg += d_yaw
+    cam.pitch_deg = std.f64.clamp(cam.pitch_deg + d_pitch, -89.0, 89.0)
+}
+
+pub fn Camera.zoom(mut cam: Camera, factor: f64) {
+    cam.distance = std.f64.clamp(cam.distance * factor, 5.0, 5000.0)
+}
+
+pub fn Camera.eye(cam: Camera) -> cad_math.Vec3 {
+    let yaw = cad_math.deg_to_rad(cam.yaw_deg)
+    let pitch = cad_math.deg_to_rad(cam.pitch_deg)
+    let cp = std.f64.cos(pitch)
+    let sp = std.f64.sin(pitch)
+    // Z-up CAD convention: yaw=0 looks from -Y toward +Y (Front view)
+    let ox = cam.distance * cp * std.f64.sin(yaw)
+    let oy = -cam.distance * cp * std.f64.cos(yaw)
+    let oz = cam.distance * sp
+    cam.target.add(cad_math.Vec3.new(ox, oy, oz))
+}
+
+pub fn Camera.pan(mut cam: Camera, dx_norm: f64, dy_norm: f64) {
+    let eye = cam.eye()
+    let f = cam.target.sub(eye).norm()
+    let up = if std.f64.abs(f.z) > 0.99 { cad_math.Vec3.unit_y() } else { cad_math.Vec3.unit_z() }
+    let r = f.cross(up).norm()
+    let u = r.cross(f).norm()
+    let scale = cam.distance * 0.6
+    cam.target = cam.target.sub(r.scale(dx_norm * scale)).add(u.scale(dy_norm * scale))
+}
+
+pub fn Camera.fit_bounds(mut cam: Camera, bounds: cad_math.Aabb3) {
+    if !bounds.valid {
+        cam.target = cad_math.Vec3.zero()
+        cam.distance = 100.0
+        return
+    }
+    cam.target = bounds.center()
+    let diag = std.f64.max(bounds.diagonal(), 10.0)
+    cam.distance = diag * 1.45
+}
+
+pub fn Camera.view_matrix(cam: Camera) -> cad_math.Mat4 {
+    let eye = cam.eye()
+    let f = cam.target.sub(eye).norm()
+    let up = if std.f64.abs(f.z) > 0.99 { cad_math.Vec3.unit_y() } else { cad_math.Vec3.unit_z() }
+    cad_math.Mat4.look_at(eye, cam.target, up)
+}
+
+pub fn Camera.proj_matrix(cam: Camera, aspect: f64) -> cad_math.Mat4 {
+    let a = std.f64.max(aspect, 0.1)
+    let near = std.f64.max(cam.distance * 0.01, 0.1)
+    let far = cam.distance * 20.0 + 1000.0
+    if cam.orthographic {
+        let half_h = cam.distance * 0.42
+        let half_w = half_h * a
+        cad_math.Mat4.ortho(-half_w, half_w, -half_h, half_h, near, far)
+    } else {
+        cad_math.Mat4.perspective(cad_math.deg_to_rad(cam.fov_deg), a, near, far)
+    }
+}
+
+pub fn Camera.view_proj(cam: Camera, aspect: f64) -> cad_math.Mat4 {
+    cam.proj_matrix(aspect).mul(cam.view_matrix())
+}
+
+/// Project a 3D world point to screen pixel coordinates `(sx, sy, ndc_z)` in `[0..w, 0..h]`.
+pub fn project_point(vp: cad_math.Mat4, p: cad_math.Vec3, width: f64, height: f64) -> Option<cad_math.Vec3> {
+    let clip = vp.transform_vec4(p)
+    if clip.w <= 1.0e-5 { return .None }
+    let inv_w = 1.0 / clip.w
+    let nx = clip.x * inv_w
+    let ny = clip.y * inv_w
+    let nz = clip.z * inv_w
+    if nz < -1.2 || nz > 1.2 { return .None }
+    let sx = (nx * 0.5 + 0.5) * width
+    let sy = (0.5 - ny * 0.5) * height
+    .Some(cad_math.Vec3.new(sx, sy, nz))
+}

@@ -1,0 +1,29 @@
+# hero_repo.toml — blood_cad
+
+name              = "blood_cad"
+display           = "Blood CAD"
+description       = "Native parametric 2D/3D CAD application and CLI in Blood (port of CADCraft)."
+status            = "construction"
+forge_org         = "blood_code"
+forge_repo        = "blood_cad"
+forge_repo_branch = "development"
+
+services = []
+
+[[content]]
+name         = "blood_cad_docs"
+path         = "docs"
+display      = "Blood CAD Docs"
+description  = "Documentation collection for blood_cad."
+status       = "ok"
+content_type = "hero_collection"
+dependencies = []
+
+[[content]]
+name         = "blood_cad_manual"
+path         = "docs/blood_cad_manual"
+display      = "Blood CAD Manual"
+description  = "Engineering and user manual for Blood CAD (hcad): 2D parametric sketching, 3D solid modeling, CSG booleans, viewport rendering, CAD I/O, and CLI workflows."
+status       = "ok"
+content_type = "hero_doc"
+dependencies = []

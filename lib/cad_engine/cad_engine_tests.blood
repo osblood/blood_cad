@@ -1,0 +1,48 @@
+/// Unit tests for the unified CAD engine session, JSON command registry, and script runner.
+namespace cad_engine
+
+fn approx(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol }
+
+test "Command registry lists all modeling, sketch, and view commands" {
+    let cmds = list_commands()
+    assert cmds.len() >= 25
+    let has_box = false
+    let has_bool = false
+    for c in cmds {
+        if c.id == "feature.box" { has_box = true }
+        if c.id == "feature.boolean" { has_bool = true }
+    }
+    assert has_box && has_bool
+}
+
+test "Script workflow builds parametric part with CSG subtract, undo/redo, and measure" {
+    let s = CadSession.new("ScriptPart")
+    let replies = run_script(mut s, """
+        box 40 30 10
+        box 10 10 20
+        subtract 1 2
+        view top
+        mode wireframe
+        measure
+    """)
+    assert replies.len() == 6
+    for r in replies { assert r.ok }
+    // Volume = 40*30*10 - 10*10*10 = 12000 - 1000 = 11000
+    assert approx(s.rebuild.props.volume, 11000.0, 2.0)
+    assert s.display_mode == .Wireframe
+    assert s.camera.orthographic
+
+    let r_undo = execute_line(mut s, "undo")
+    assert r_undo.ok && s.doc.features.len() == 2
+    let r_redo = execute_line(mut s, "redo")
+    assert r_redo.ok && s.doc.features.len() == 3
+}
+
+test "Sketch + extrude workflow via JSON commands" {
+    let s = CadSession.new("SketchExtrude")
+    let r1 = execute_json(mut s, "sketch.rect", "{\"w\":20,\"h\":10}")
+    assert r1.ok
+    let r2 = execute_json(mut s, "feature.extrude", "{\"sketch_index\":0,\"depth\":5}")
+    assert r2.ok
+    assert approx(s.rebuild.props.volume, 1000.0, 1.0e-3)
+}

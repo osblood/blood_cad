@@ -1,0 +1,376 @@
+/// Parametric Feature Tree, Part Document, Rebuild Engine, Undo/Redo History, and Sample Parts.
+namespace cad_kernel
+
+/// RGB display color for a solid feature.
+@derive(Copy, std.Json)
+pub struct Rgb {
+    pub r: u8
+    pub g: u8
+    pub b: u8
+}
+
+pub fn Rgb.new(r: u8, g: u8, b: u8) -> Rgb { Rgb { r, g, b } }
+
+/// Parametric feature operations evaluated in order during rebuild.
+@derive(std.Json)
+pub enum FeatureKind {
+    Box { w: f64, d: f64, h: f64, centered: bool }
+    Cylinder { radius: f64, height: f64, segments: u64, centered: bool }
+    Sphere { radius: f64, rings: u64, segments: u64 }
+    Cone { radius_bottom: f64, radius_top: f64, height: f64, segments: u64, centered: bool }
+    Torus { major_radius: f64, minor_radius: f64, major_segs: u64, minor_segs: u64 }
+    ChamferBox { w: f64, d: f64, h: f64, bevel: f64, centered: bool }
+    SketchExtrude { sketch_index: u64, depth: f64 }
+    SketchRevolve { sketch_index: u64, angle_deg: f64, segments: u64 }
+    Boolean { op: BoolOp, target_id: u64, tool_id: u64 }
+    Transform { target_id: u64, tx: f64, ty: f64, tz: f64, rx: f64, ry: f64, rz: f64, sx: f64, sy: f64, sz: f64 }
+    Mirror { target_id: u64, axis: MirrorAxis, offset: f64 }
+    LinearPattern { target_id: u64, count: u64, dx: f64, dy: f64, dz: f64 }
+    CircularPattern { target_id: u64, count: u64, angle_deg: f64 }
+    Shell { target_id: u64, thickness: f64 }
+}
+
+/// One node in the parametric feature tree.
+@derive(std.Json)
+pub struct Feature {
+    pub id: u64
+    pub name: str
+    pub suppressed: bool = false
+    pub color: Rgb = Rgb { r: 96, g: 165, b: 224 }
+    pub kind: FeatureKind
+}
+
+/// Evaluated 3D solid body produced by rebuilding a feature tree.
+pub struct PartBody {
+    pub feature_id: u64
+    pub name: str
+    pub color: Rgb
+    pub mesh: cad_math.TriMesh
+}
+
+/// Output of rebuilding a `CadDocument`.
+pub struct RebuildResult {
+    pub bodies: Vec<PartBody> = []
+    pub combined: cad_math.TriMesh = cad_math.TriMesh {}
+    pub props: cad_math.MassProps = cad_math.MassProps {
+        volume: 0.0
+        surface_area: 0.0
+        centroid: cad_math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+        bounds: cad_math.Aabb3 {
+            min: cad_math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+            max: cad_math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+            valid: false
+        }
+        vert_count: 0
+        tri_count: 0
+    }
+    pub errors: Vec<str> = []
+}
+
+/// Root parametric CAD document containing 2D sketches and an ordered 3D feature tree.
+@derive(std.Json)
+pub struct CadDocument {
+    pub name: str
+    pub units: str = "mm"
+    pub sketches: Vec<cad_sketch.Sketch> = []
+    pub features: Vec<Feature> = []
+    pub next_id: u64 = 1
+}
+
+pub fn CadDocument.new(name: str) -> CadDocument {
+    CadDocument { name: name.clone() }
+}
+
+pub fn CadDocument.add_sketch(mut doc: CadDocument, move sk: cad_sketch.Sketch) -> u64 {
+    let idx = doc.sketches.len()
+    doc.sketches.push(move sk)
+    idx
+}
+
+pub fn CadDocument.add_feature(mut doc: CadDocument, name: str, move kind: FeatureKind, color: Rgb) -> u64 {
+    let id = doc.next_id
+    doc.next_id += 1
+    doc.features.push(Feature { id, name: name.clone(), suppressed: false, color, kind })
+    id
+}
+
+pub fn CadDocument.feature_index(doc: CadDocument, id: u64) -> Option<u64> {
+    for i in 0..doc.features.len() {
+        if doc.features[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn CadDocument.remove_feature(mut doc: CadDocument, id: u64) -> bool {
+    let next: Vec<Feature> = []
+    let removed = false
+    for f in doc.features {
+        if f.id == id { removed = true } else { next.push(f.clone()) }
+    }
+    doc.features = move next
+    removed
+}
+
+pub fn CadDocument.toggle_suppress(mut doc: CadDocument, id: u64) -> bool {
+    if doc.feature_index(id) is .Some(i) {
+        doc.features[i].suppressed = !doc.features[i].suppressed
+        return true
+    }
+    false
+}
+
+/// Human-readable short type label for a feature.
+pub fn FeatureKind.label(kind: FeatureKind) -> str {
+    match kind {
+        .Box { .. } => "Box"
+        .Cylinder { .. } => "Cylinder"
+        .Sphere { .. } => "Sphere"
+        .Cone { .. } => "Cone"
+        .Torus { .. } => "Torus"
+        .ChamferBox { .. } => "ChamferBox"
+        .SketchExtrude { .. } => "Extrude"
+        .SketchRevolve { .. } => "Revolve"
+        .Boolean { op, .. } => match op {
+            .Union => "Union"
+            .Subtract => "Subtract"
+            .Intersect => "Intersect"
+        }
+        .Transform { .. } => "Transform"
+        .Mirror { .. } => "Mirror"
+        .LinearPattern { .. } => "LinearPattern"
+        .CircularPattern { .. } => "CircularPattern"
+        .Shell { .. } => "Shell"
+    }
+}
+
+priv fn find_body(bodies: Vec<PartBody>, fid: u64) -> Option<u64> {
+    for i in 0..bodies.len() {
+        if bodies[i].feature_id == fid { return .Some(i) }
+    }
+    .None
+}
+
+priv fn is_consumed(id: u64, list: Vec<u64>) -> bool {
+    for x in list { if x == id { return true } }
+    false
+}
+
+/// Rebuild all active features in dependency order into final solid bodies and mass properties.
+pub fn CadDocument.rebuild(doc: CadDocument) -> RebuildResult {
+    let active: Vec<PartBody> = []
+    let consumed: Vec<u64> = []
+    let errors: Vec<str> = []
+
+    for f in doc.features {
+        if f.suppressed { continue }
+        match f.kind {
+            .Box { w, d, h, centered } => {
+                active.push(PartBody { feature_id: f.id, name: f.name.clone(), color: f.color, mesh: make_box(w, d, h, centered) })
+            }
+            .Cylinder { radius, height, segments, centered } => {
+                active.push(PartBody { feature_id: f.id, name: f.name.clone(), color: f.color, mesh: make_cylinder(radius, height, segments, centered) })
+            }
+            .Sphere { radius, rings, segments } => {
+                active.push(PartBody { feature_id: f.id, name: f.name.clone(), color: f.color, mesh: make_sphere(radius, rings, segments) })
+            }
+            .Cone { radius_bottom, radius_top, height, segments, centered } => {
+                active.push(PartBody { feature_id: f.id, name: f.name.clone(), color: f.color, mesh: make_cone(radius_bottom, radius_top, height, segments, centered) })
+            }
+            .Torus { major_radius, minor_radius, major_segs, minor_segs } => {
+                active.push(PartBody { feature_id: f.id, name: f.name.clone(), color: f.color, mesh: make_torus(major_radius, minor_radius, major_segs, minor_segs) })
+            }
+            .ChamferBox { w, d, h, bevel, centered } => {
+                active.push(PartBody { feature_id: f.id, name: f.name.clone(), color: f.color, mesh: make_chamfer_box(w, d, h, bevel, centered) })
+            }
+            .SketchExtrude { sketch_index, depth } => {
+                if sketch_index >= doc.sketches.len() {
+                    errors.push("Feature ${f.name}: sketch index $sketch_index out of range")
+                } else {
+                    let sk = doc.sketches[sketch_index].clone()
+                    let _ = sk.solve(200, 1.0e-7)
+                    let prof = sk.to_closed_profile(32)
+                    if prof.len() < 3 {
+                        errors.push("Feature ${f.name}: sketch '${sk.name}' has no closed profile")
+                    } else {
+                        let mesh = extrude_profile(prof, depth, sk.plane, sk.offset)
+                        active.push(PartBody { feature_id: f.id, name: f.name.clone(), color: f.color, mesh })
+                    }
+                }
+            }
+            .SketchRevolve { sketch_index, angle_deg, segments } => {
+                if sketch_index >= doc.sketches.len() {
+                    errors.push("Feature ${f.name}: sketch index $sketch_index out of range")
+                } else {
+                    let sk = doc.sketches[sketch_index].clone()
+                    let _ = sk.solve(200, 1.0e-7)
+                    let prof = sk.to_closed_profile(32)
+                    if prof.len() < 3 {
+                        errors.push("Feature ${f.name}: sketch '${sk.name}' has no closed profile")
+                    } else {
+                        let mesh = revolve_profile(prof, angle_deg, segments)
+                        active.push(PartBody { feature_id: f.id, name: f.name.clone(), color: f.color, mesh })
+                    }
+                }
+            }
+            .Boolean { op, target_id, tool_id } => {
+                let ti = find_body(active, target_id)
+                let bi = find_body(active, tool_id)
+                if ti is .Some(ia) && bi is .Some(ib) {
+                    let res = apply_boolean(op, active[ia].mesh.clone(), active[ib].mesh.clone())
+                    consumed.push(target_id)
+                    consumed.push(tool_id)
+                    active.push(PartBody { feature_id: f.id, name: f.name.clone(), color: f.color, mesh: res })
+                } else {
+                    errors.push("Feature ${f.name}: missing target ($target_id) or tool ($tool_id)")
+                }
+            }
+            .Transform { target_id, tx, ty, tz, rx, ry, rz, sx, sy, sz } => {
+                if find_body(active, target_id) is .Some(ia) {
+                    let res = transform_mesh(active[ia].mesh.clone(), tx, ty, tz, rx, ry, rz, sx, sy, sz)
+                    consumed.push(target_id)
+                    active.push(PartBody { feature_id: f.id, name: f.name.clone(), color: f.color, mesh: res })
+                } else {
+                    errors.push("Feature ${f.name}: target $target_id not found")
+                }
+            }
+            .Mirror { target_id, axis, offset } => {
+                if find_body(active, target_id) is .Some(ia) {
+                    let res = mirror_mesh(active[ia].mesh.clone(), axis, offset)
+                    active.push(PartBody { feature_id: f.id, name: f.name.clone(), color: f.color, mesh: res })
+                } else {
+                    errors.push("Feature ${f.name}: target $target_id not found")
+                }
+            }
+            .LinearPattern { target_id, count, dx, dy, dz } => {
+                if find_body(active, target_id) is .Some(ia) {
+                    let res = linear_pattern(active[ia].mesh.clone(), count, dx, dy, dz)
+                    consumed.push(target_id)
+                    active.push(PartBody { feature_id: f.id, name: f.name.clone(), color: f.color, mesh: res })
+                } else {
+                    errors.push("Feature ${f.name}: target $target_id not found")
+                }
+            }
+            .CircularPattern { target_id, count, angle_deg } => {
+                if find_body(active, target_id) is .Some(ia) {
+                    let res = circular_pattern(active[ia].mesh.clone(), count, angle_deg)
+                    consumed.push(target_id)
+                    active.push(PartBody { feature_id: f.id, name: f.name.clone(), color: f.color, mesh: res })
+                } else {
+                    errors.push("Feature ${f.name}: target $target_id not found")
+                }
+            }
+            .Shell { target_id, thickness } => {
+                if find_body(active, target_id) is .Some(ia) {
+                    let res = shell_mesh(active[ia].mesh.clone(), thickness)
+                    consumed.push(target_id)
+                    active.push(PartBody { feature_id: f.id, name: f.name.clone(), color: f.color, mesh: res })
+                } else {
+                    errors.push("Feature ${f.name}: target $target_id not found")
+                }
+            }
+        }
+    }
+
+    let final_bodies: Vec<PartBody> = []
+    let combined = cad_math.TriMesh.new()
+    for b in active {
+        if !is_consumed(b.feature_id, consumed) {
+            combined.append(b.mesh)
+            final_bodies.push(b.clone())
+        }
+    }
+    let props = combined.mass_props()
+    RebuildResult { bodies: move final_bodies, combined, props, errors }
+}
+
+/// Undo/Redo history stack storing document snapshots.
+pub struct DocHistory {
+    pub past: Vec<CadDocument> = []
+    pub future: Vec<CadDocument> = []
+    pub limit: u64 = 64
+}
+
+pub fn DocHistory.new() -> DocHistory { DocHistory {} }
+pub fn DocHistory.can_undo(h: DocHistory) -> bool { !h.past.is_empty() }
+pub fn DocHistory.can_redo(h: DocHistory) -> bool { !h.future.is_empty() }
+
+pub fn DocHistory.push(mut h: DocHistory, snapshot: CadDocument) {
+    h.past.push(snapshot.clone())
+    if h.past.len() > h.limit {
+        h.past = h.past.slice(1, h.past.len())
+    }
+    h.future = []
+}
+
+pub fn DocHistory.undo(mut h: DocHistory, current: CadDocument) -> Option<CadDocument> {
+    let .Ok(prev) = (try h.past.pop()) else { return .None }
+    h.future.push(current.clone())
+    .Some(prev)
+}
+
+pub fn DocHistory.redo(mut h: DocHistory, current: CadDocument) -> Option<CadDocument> {
+    let .Ok(next) = (try h.future.pop()) else { return .None }
+    h.past.push(current.clone())
+    .Some(next)
+}
+
+/// Built-in sample part: parametric mounting bracket with central CSG bore hole and boss collar.
+pub fn sample_bracket() -> CadDocument {
+    let doc = CadDocument.new("Mounting Bracket")
+    let steel = Rgb.new(88, 156, 214)
+    let collar_c = Rgb.new(112, 184, 232)
+    let base = doc.add_feature("Base Plate", .ChamferBox { w: 60.0, d: 40.0, h: 12.0, bevel: 2.0, centered: true }, steel)
+    let bore = doc.add_feature("Center Bore", .Cylinder { radius: 9.0, height: 24.0, segments: 14, centered: true }, Rgb.new(220, 96, 96))
+    let plate_holed = doc.add_feature("Drilled Plate", .Boolean { op: .Subtract, target_id: base, tool_id: bore }, steel)
+    let boss = doc.add_feature("Upper Boss", .Cylinder { radius: 13.0, height: 14.0, segments: 16, centered: false }, collar_c)
+    let boss_moved = doc.add_feature("Boss Position", .Transform { target_id: boss, tx: 0.0, ty: 0.0, tz: 4.0, rx: 0.0, ry: 0.0, rz: 0.0, sx: 1.0, sy: 1.0, sz: 1.0 }, collar_c)
+    let boss_bore = doc.add_feature("Boss Bore", .Cylinder { radius: 9.0, height: 24.0, segments: 14, centered: false }, Rgb.new(220, 96, 96))
+    let boss_ring = doc.add_feature("Hollow Boss", .Boolean { op: .Subtract, target_id: boss_moved, tool_id: boss_bore }, collar_c)
+    let _ = plate_holed
+    let _ = boss_ring
+    doc
+}
+
+/// Built-in sample part: parametric constrained L-bracket sketch extruded into a 3D solid.
+pub fn sample_sketch_part() -> CadDocument {
+    let doc = CadDocument.new("L-Bracket Sketch")
+    let sk = cad_sketch.Sketch.new("L-Profile", .XY, 0.0)
+    let p0 = sk.add_point(-25.0, -20.0, true)
+    let p1 = sk.add_point(25.0, -20.0, false)
+    let p2 = sk.add_point(25.0, -8.0, false)
+    let p3 = sk.add_point(-10.0, -8.0, false)
+    let p4 = sk.add_point(-10.0, 22.0, false)
+    let p5 = sk.add_point(-25.0, 22.0, false)
+    let _ = sk.add_line(p0, p1)
+    let _ = sk.add_line(p1, p2)
+    let _ = sk.add_line(p2, p3)
+    let _ = sk.add_line(p3, p4)
+    let _ = sk.add_line(p4, p5)
+    let _ = sk.add_line(p5, p0)
+    sk.add_constraint(.Horizontal { p0, p1 })
+    sk.add_constraint(.Vertical { p0: p1, p1: p2 })
+    sk.add_constraint(.Horizontal { p0: p2, p1: p3 })
+    sk.add_constraint(.Vertical { p0: p3, p1: p4 })
+    sk.add_constraint(.Horizontal { p0: p4, p1: p5 })
+    sk.add_constraint(.Vertical { p0: p5, p1: p0 })
+    sk.add_constraint(.Distance { p0, p1, value: 50.0 })
+    sk.add_constraint(.Distance { p0: p1, p1: p2, value: 12.0 })
+    sk.add_constraint(.Distance { p0: p4, p1: p5, value: 15.0 })
+    sk.add_constraint(.Distance { p0: p5, p1: p0, value: 42.0 })
+    let _ = sk.solve(200, 1.0e-7)
+    let idx = doc.add_sketch(move sk)
+    let _ = doc.add_feature("Extrude L-Bracket", .SketchExtrude { sketch_index: idx, depth: 18.0 }, Rgb.new(72, 182, 152))
+    doc
+}
+
+/// Built-in sample part: circular flange with 6 patterned mounting bosses.
+pub fn sample_flange() -> CadDocument {
+    let doc = CadDocument.new("Pipe Flange")
+    let disc = doc.add_feature("Flange Disc", .Cylinder { radius: 28.0, height: 8.0, segments: 18, centered: true }, Rgb.new(104, 154, 226))
+    let hole = doc.add_feature("Center Passage", .Cylinder { radius: 12.0, height: 18.0, segments: 14, centered: true }, Rgb.new(220, 96, 96))
+    let _ = doc.add_feature("Drilled Flange", .Boolean { op: .Subtract, target_id: disc, tool_id: hole }, Rgb.new(104, 154, 226))
+    let lug = doc.add_feature("Bolt Boss", .Cylinder { radius: 3.5, height: 12.0, segments: 10, centered: true }, Rgb.new(235, 168, 72))
+    let lug_pos = doc.add_feature("Boss Offset", .Transform { target_id: lug, tx: 20.0, ty: 0.0, tz: 2.0, rx: 0.0, ry: 0.0, rz: 0.0, sx: 1.0, sy: 1.0, sz: 1.0 }, Rgb.new(235, 168, 72))
+    let _ = doc.add_feature("6x Bolt Pattern", .CircularPattern { target_id: lug_pos, count: 6, angle_deg: 360.0 }, Rgb.new(235, 168, 72))
+    doc
+}

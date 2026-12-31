@@ -1,0 +1,96 @@
+/// Unit tests for 3D primitives, extrude, revolve, CSG booleans, transforms, patterns, and feature tree rebuild.
+namespace cad_kernel
+
+fn approx(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol }
+
+test "Analytic volumes of Box, Cylinder, Sphere, Cone, and Torus" {
+    let b = make_box(10.0, 20.0, 30.0, true).mass_props()
+    assert approx(b.volume, 6000.0, 1.0e-6)
+    assert approx(b.surface_area, 2.0 * (200.0 + 600.0 + 300.0), 1.0e-6)
+
+    let cyl = make_cylinder(10.0, 20.0, 64, true).mass_props()
+    let cyl_exact = std.f64.PI * 100.0 * 20.0
+    assert approx(cyl.volume, cyl_exact, cyl_exact * 0.01)
+
+    let sph = make_sphere(10.0, 24, 32).mass_props()
+    let sph_exact = (4.0 / 3.0) * std.f64.PI * 1000.0
+    assert approx(sph.volume, sph_exact, sph_exact * 0.02)
+
+    let cone = make_cone(10.0, 0.0, 15.0, 48, false).mass_props()
+    let cone_exact = std.f64.PI * 100.0 * 15.0 / 3.0
+    assert approx(cone.volume, cone_exact, cone_exact * 0.015)
+
+    let tor = make_torus(20.0, 5.0, 32, 24).mass_props()
+    let tor_exact = 2.0 * std.f64.PI * std.f64.PI * 20.0 * 25.0
+    assert approx(tor.volume, tor_exact, tor_exact * 0.03)
+}
+
+test "Extrude concave L-profile and Revolve square torus match exact volumes" {
+    // Concave L-shape: 10x10 square minus 5x5 top-right corner => area = 75
+    let l_prof: Vec<cad_math.Vec2> = [
+        cad_math.Vec2.new(0.0, 0.0),
+        cad_math.Vec2.new(10.0, 0.0),
+        cad_math.Vec2.new(10.0, 5.0),
+        cad_math.Vec2.new(5.0, 5.0),
+        cad_math.Vec2.new(5.0, 10.0),
+        cad_math.Vec2.new(0.0, 10.0),
+    ]
+    let ext = extrude_profile(l_prof, 8.0, .XY, 0.0).mass_props()
+    assert approx(ext.volume, 600.0, 1.0e-5)
+
+    // Revolve 4x4 square at radial range [8, 12] around Z => Pappus theorem: V = 2*pi*10 * 16 = 320*pi
+    let sq: Vec<cad_math.Vec2> = [
+        cad_math.Vec2.new(8.0, 0.0),
+        cad_math.Vec2.new(12.0, 0.0),
+        cad_math.Vec2.new(12.0, 4.0),
+        cad_math.Vec2.new(8.0, 4.0),
+    ]
+    let rev = revolve_profile(sq, 360.0, 48).mass_props()
+    let expected = 320.0 * std.f64.PI
+    assert approx(rev.volume, expected, expected * 0.02)
+}
+
+test "CSG Boolean Subtract, Union, and Intersect produce exact volumes" {
+    // Outer 20x20x20 box (vol = 8000), inner 10x10x30 box (overlap = 10x10x20 = 2000)
+    let a = make_box(20.0, 20.0, 20.0, true)
+    let b = make_box(10.0, 10.0, 30.0, true)
+    let sub = bool_subtract(a, b).mass_props()
+    assert approx(sub.volume, 6000.0, 1.0)
+
+    let inter = bool_intersect(a, b).mass_props()
+    assert approx(inter.volume, 2000.0, 1.0)
+
+    let uni = bool_union(a, b).mass_props()
+    // 8000 + 3000 - 2000 = 9000
+    assert approx(uni.volume, 9000.0, 1.0)
+}
+
+test "Patterns, Mirror, Sample Parts, and Undo/Redo history" {
+    let unit = make_box(2.0, 2.0, 2.0, true)
+    let lp = linear_pattern(unit, 4, 5.0, 0.0, 0.0).mass_props()
+    assert approx(lp.volume, 32.0, 1.0e-5)
+    let mir = mirror_mesh(unit, .X, 5.0).mass_props()
+    assert approx(mir.volume, 8.0, 1.0e-5) && approx(mir.centroid.x, 10.0, 1.0e-5)
+
+    let bracket = sample_bracket()
+    let res = bracket.rebuild()
+    assert res.errors.is_empty() && res.props.volume > 15000.0 && res.props.tri_count > 100
+
+    let sk_part = sample_sketch_part()
+    let sk_res = sk_part.rebuild()
+    assert sk_res.errors.is_empty() && sk_res.props.volume > 10000.0
+
+    let flange = sample_flange()
+    let fl_res = flange.rebuild()
+    assert fl_res.errors.is_empty() && fl_res.props.volume > 10000.0
+
+    let hist = DocHistory.new()
+    let d = CadDocument.new("Test")
+    hist.push(d)
+    let _ = d.add_feature("B1", .Box { w: 10.0, d: 10.0, h: 10.0, centered: true }, Rgb.new(100, 150, 200))
+    assert d.features.len() == 1 && hist.can_undo()
+    let .Some(undone) = hist.undo(d) else { assert false; return () }
+    assert undone.features.len() == 0 && hist.can_redo()
+    let .Some(redone) = hist.redo(undone) else { assert false; return () }
+    assert redone.features.len() == 1
+}

@@ -1,0 +1,412 @@
+/// Headless CLI subcommands for `hcad`: info, new, build, export, render, measure, run, and commands.
+namespace hcad
+
+priv const VERSION: str = "0.1.0"
+
+priv const CLI_HELP: str = """
+hcad — Blood CAD (native parametric 2D/3D CAD desktop app and CLI)
+
+Usage:
+  hcad                                    Open native GPU 3D CAD desktop window
+  hcad info <file>                        Inspect .bcad, .stl, .obj, or .dxf file
+  hcad new <out.bcad> [--sample NAME]     Create a new project (samples: bracket|flange|sketch)
+  hcad build <in.bcad> [--out FILE]       Rebuild feature tree and report mass properties
+  hcad export <in.bcad> <out> [OPTIONS]   Export to .stl, .obj, .step/.stp, .dxf, or .svg
+  hcad render <in.bcad> <out.png> [OPTS]  Render 3D shaded/wireframe PNG via software rasterizer
+  hcad measure <file> [--json]            Measure volume, surface area, centroid, and bounds
+  hcad run [OPTIONS]                      Execute commands/scripts headlessly and save/export/render
+  hcad commands [--json]                  List all registered engine commands
+  hcad --scene NAME --snap OUT.png        Capture headless PoraUI desktop snapshot
+  hcad --list-scenes                      List available capture scenes
+  hcad --debug [NAME]                     Launch live debuggable window (blood-ui-mcp)
+  hcad --help | --version                 Show help or version
+
+Export / Render options:
+  --ascii                                 Write ASCII STL instead of binary STL
+  --view iso|front|back|top|bottom|left|right
+  --mode shaded|edges|wireframe|xray|gooch
+  --theme dark|light
+  --width <px>  --height <px>             PNG render resolution (default 800x600)
+
+Run options:
+  --in <file.bcad>                        Load existing project first
+  --sample bracket|flange|sketch          Start from a built-in sample
+  --cmd '<command line or json>'          Execute one command (repeatable)
+  --script <file.cad>                     Execute commands from a script file
+  --save <out.bcad>                       Save resulting parametric project
+  --export <out.{stl|obj|step|dxf|svg}>   Export resulting solid or sketch
+  --render <out.png>                      Render PNG preview of resulting solid
+"""
+
+priv fn println(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("$s\n") catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("stdout write error: $kind") }
+}
+
+priv fn flag_val(args: Vec<str>, name: str) -> Option<str> {
+    for i in 0..args.len() {
+        if args[i] == name && i + 1 < args.len() { return .Some(args[i + 1].clone()) }
+    }
+    .None
+}
+
+priv fn parse_u32_opt(args: Vec<str>, name: str, fb: u32) -> u32 {
+    if flag_val(args, name) is .Some(v) {
+        let parsed = std.num.parse_u64(v) catch { std.Malformed | std.Overflow => return fb }
+        std.num.clamp(parsed, 16, 4096).to_u32()
+    } else {
+        fb
+    }
+}
+
+priv fn parse_preset(name: str) -> cad_render.ViewPreset {
+    match std.text.ascii_lower_str(name.trim()) {
+        "front" => .Front
+        "back" => .Back
+        "top" => .Top
+        "bottom" => .Bottom
+        "left" => .Left
+        "right" => .Right
+        _ => .Iso
+    }
+}
+
+priv fn parse_mode(name: str) -> cad_render.DisplayMode {
+    match std.text.ascii_lower_str(name.trim()) {
+        "shaded" => .Shaded
+        "wireframe" | "wire" => .Wireframe
+        "xray" | "x-ray" => .XRay
+        "gooch" => .Gooch
+        _ => .ShadedEdges
+    }
+}
+
+priv fn parse_theme(name: str) -> cad_render.RenderTheme {
+    if std.text.ascii_lower_str(name.trim()) == "light" { .Light } else { .Dark }
+}
+
+priv fn load_document(path: str) -> cad_kernel.CadDocument needs { std.sys.Fs } fails { cad_io.IoErr } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => fail cad_io.IoErr { why: "Cannot read '$path': $kind" }
+        std.Malformed { .. } => fail cad_io.IoErr { why: "'$path' is not valid UTF-8" }
+    }
+    cad_io.read_project_json(text)?
+}
+
+priv fn load_mesh_or_doc(path: str) -> (str, cad_math.TriMesh, Option<cad_kernel.CadDocument>) needs { std.sys.Fs } fails { cad_io.IoErr } {
+    match cad_io.detect_format(path) {
+        .Bcad => {
+            let doc = load_document(path)?
+            let res = doc.rebuild()
+            (doc.name.clone(), res.combined, .Some(doc))
+        }
+        .Stl => {
+            let raw = std.sys.Fs.read(path) catch { _ => fail cad_io.IoErr { why: "Cannot read STL '$path'" } }
+            let m = cad_io.read_stl(raw.view_of())?
+            (path.clone(), m, .None)
+        }
+        .Obj => {
+            let txt = std.sys.Fs.read_text(path) catch { _ => fail cad_io.IoErr { why: "Cannot read OBJ '$path'" } }
+            let m = cad_io.read_obj(txt)?
+            (path.clone(), m, .None)
+        }
+        _ => fail cad_io.IoErr { why: "Unsupported input file format: '$path' (expected .bcad, .stl, or .obj)" }
+    }
+}
+
+priv fn write_export(doc: cad_kernel.CadDocument, res: cad_kernel.RebuildResult, out_path: str, ascii: bool, preset: cad_render.ViewPreset) needs { std.sys.Fs } fails { cad_io.IoErr } {
+    match cad_io.detect_format(out_path) {
+        .Bcad => {
+            let txt = cad_io.write_project_json(doc)
+            std.sys.write_text(out_path, txt) catch { _ => fail cad_io.IoErr { why: "Failed to write '$out_path'" } }
+        }
+        .Stl => {
+            if ascii {
+                let txt = cad_io.write_stl_ascii(res.combined, doc.name)
+                std.sys.write_text(out_path, txt) catch { _ => fail cad_io.IoErr { why: "Failed to write '$out_path'" } }
+            } else {
+                let bytes = cad_io.write_stl_binary(res.combined, doc.name)
+                std.sys.Fs.write(out_path, bytes) catch { _ => fail cad_io.IoErr { why: "Failed to write '$out_path'" } }
+            }
+        }
+        .Obj => {
+            let txt = cad_io.write_obj(res.combined, doc.name)
+            std.sys.write_text(out_path, txt) catch { _ => fail cad_io.IoErr { why: "Failed to write '$out_path'" } }
+        }
+        .Step => {
+            let txt = cad_io.write_step(res.combined, doc.name)
+            std.sys.write_text(out_path, txt) catch { _ => fail cad_io.IoErr { why: "Failed to write '$out_path'" } }
+        }
+        .Dxf => {
+            let txt = if doc.sketches.len() > 0 {
+                cad_io.write_dxf_sketch(doc.sketches[0])
+            } else {
+                cad_io.write_dxf_mesh_xy(res.combined)
+            }
+            std.sys.write_text(out_path, txt) catch { _ => fail cad_io.IoErr { why: "Failed to write '$out_path'" } }
+        }
+        .Svg => {
+            let cam = cad_render.Camera.from_preset(preset, 100.0, res.props.bounds.center())
+            cam.fit_bounds(res.props.bounds)
+            let txt = cad_io.write_svg_view(res.bodies, doc.sketches, cam, 800.0, 600.0, doc.name)
+            std.sys.write_text(out_path, txt) catch { _ => fail cad_io.IoErr { why: "Failed to write '$out_path'" } }
+        }
+        _ => fail cad_io.IoErr { why: "Unsupported export format for '$out_path' (use .stl, .obj, .step, .dxf, .svg, or .bcad)" }
+    }
+}
+
+priv fn write_render_png(
+    doc: cad_kernel.CadDocument,
+    res: cad_kernel.RebuildResult,
+    out_path: str,
+    width: u32,
+    height: u32,
+    preset: cad_render.ViewPreset,
+    mode: cad_render.DisplayMode,
+    theme: cad_render.RenderTheme,
+) needs { std.sys.Fs } fails { cad_io.IoErr } {
+    let cam = cad_render.Camera.from_preset(preset, 100.0, res.props.bounds.center())
+    cam.fit_bounds(res.props.bounds)
+    let fb = cad_render.render_viewport(res.bodies, doc.sketches, cam, mode, theme, width, height)
+    let png = fb.to_png() catch { _ => fail cad_io.IoErr { why: "PNG encoding failed" } }
+    std.sys.Fs.write(out_path, png) catch { _ => fail cad_io.IoErr { why: "Failed to write PNG '$out_path'" } }
+}
+
+/// Dispatch CLI subcommands. Returns `.Some(exit_code)` when handled, or `.None` to launch GUI.
+pub fn dispatch_cli(args: Vec<str>) -> Option<u8> needs { std.sys.Fs, std.sys.Stdio } {
+    if args.is_empty() { return .None }
+    let sub = args[0]
+    if sub == "--help" || sub == "-h" || sub == "help" {
+        println(CLI_HELP)
+        return .Some(0)
+    }
+    if sub == "--version" || sub == "-V" || sub == "version" {
+        println("hcad $VERSION")
+        return .Some(0)
+    }
+    match sub {
+        "commands" => {
+            let cmds = cad_engine.list_commands()
+            if args.contains("--json") {
+                let raw = std.json.encode(cmds)
+                let pretty = std.json.format_pretty(raw) catch { std.json.Bad { .. } => raw.clone() }
+                println(pretty)
+            } else {
+                println("Registered Blood CAD commands (${cmds.len()}):")
+                for c in cmds {
+                    println("  ${c.id}  [${c.category}]  ${c.summary}")
+                }
+            }
+            .Some(0)
+        }
+        "new" => {
+            if args.len() < 2 {
+                std.sys.Stdio.eprintln("Usage: hcad new <out.bcad> [--sample bracket|flange|sketch]")
+                return .Some(2)
+            }
+            let out_path = args[1]
+            let sample = flag_val(args, "--sample") ?? ""
+            let doc = if sample == "bracket" {
+                cad_kernel.sample_bracket()
+            } else if sample == "flange" {
+                cad_kernel.sample_flange()
+            } else if sample == "sketch" {
+                cad_kernel.sample_sketch_part()
+            } else {
+                cad_kernel.CadDocument.new("New Part")
+            }
+            let txt = cad_io.write_project_json(doc)
+            std.sys.write_text(out_path, txt) catch { _ => {
+                std.sys.Stdio.eprintln("Failed to write $out_path")
+                return .Some(1)
+            } }
+            println("Created $out_path (${doc.name}, ${doc.features.len()} features)")
+            .Some(0)
+        }
+        "info" => {
+            if args.len() < 2 {
+                std.sys.Stdio.eprintln("Usage: hcad info <file>")
+                return .Some(2)
+            }
+            let path = args[1]
+            if cad_io.detect_format(path) == .Dxf {
+                let txt = std.sys.Fs.read_text(path) catch { _ => {
+                    std.sys.Stdio.eprintln("Cannot read $path")
+                    return .Some(1)
+                } }
+                let sk = cad_io.read_dxf_sketch(txt, path)
+                println("DXF Sketch: $path | points=${sk.points.len()} entities=${sk.entities.len()}")
+                return .Some(0)
+            }
+            let (name, mesh, maybe_doc) = load_mesh_or_doc(path) catch { e => {
+                std.sys.Stdio.eprintln(e.why)
+                return .Some(1)
+            } }
+            let p = mesh.mass_props()
+            let sz = p.bounds.size()
+            println("Part: $name")
+            if maybe_doc is .Some(doc) {
+                println("  Units:      ${doc.units}")
+                println("  Sketches:   ${doc.sketches.len()}")
+                println("  Features:   ${doc.features.len()}")
+                for f in doc.features {
+                    let st = if f.suppressed { " [suppressed]" } else { "" }
+                    println("    #${f.id} ${f.name} (${f.kind.label()})$st")
+                }
+            }
+            println("  Triangles:  ${p.tri_count} (${p.vert_count} vertices)")
+            println("  Bounds:     ${cad_io.fmt_f64(sz.x)} x ${cad_io.fmt_f64(sz.y)} x ${cad_io.fmt_f64(sz.z)} mm")
+            println("  Volume:     ${cad_io.fmt_f64(p.volume)} mm^3")
+            println("  Area:       ${cad_io.fmt_f64(p.surface_area)} mm^2")
+            .Some(0)
+        }
+        "measure" => {
+            if args.len() < 2 {
+                std.sys.Stdio.eprintln("Usage: hcad measure <file> [--json]")
+                return .Some(2)
+            }
+            let (_, mesh, _) = load_mesh_or_doc(args[1]) catch { e => {
+                std.sys.Stdio.eprintln(e.why)
+                return .Some(1)
+            } }
+            let p = mesh.mass_props()
+            if args.contains("--json") {
+                let raw = std.json.encode(p)
+                let pretty = std.json.format_pretty(raw) catch { std.json.Bad { .. } => raw.clone() }
+                println(pretty)
+            } else {
+                let sz = p.bounds.size()
+                println("Volume:       ${cad_io.fmt_f64(p.volume)} mm^3")
+                println("Surface Area: ${cad_io.fmt_f64(p.surface_area)} mm^2")
+                println("Centroid:     (${cad_io.fmt_f64(p.centroid.x)}, ${cad_io.fmt_f64(p.centroid.y)}, ${cad_io.fmt_f64(p.centroid.z)})")
+                println("Dimensions:   ${cad_io.fmt_f64(sz.x)} x ${cad_io.fmt_f64(sz.y)} x ${cad_io.fmt_f64(sz.z)} mm")
+                println("Triangles:    ${p.tri_count}")
+            }
+            .Some(0)
+        }
+        "build" => {
+            if args.len() < 2 {
+                std.sys.Stdio.eprintln("Usage: hcad build <in.bcad> [--out <file>]")
+                return .Some(2)
+            }
+            let doc = load_document(args[1]) catch { e => {
+                std.sys.Stdio.eprintln(e.why)
+                return .Some(1)
+            } }
+            let res = doc.rebuild()
+            for err in res.errors { std.sys.Stdio.eprintln("error: $err") }
+            if !res.errors.is_empty() { return .Some(1) }
+            println("Built '${doc.name}': ${res.bodies.len()} bodies, ${res.props.tri_count} tris, volume=${cad_io.fmt_f64(res.props.volume)} ${doc.units}^3")
+            if flag_val(args, "--out") is .Some(out_p) {
+                let preset = parse_preset(flag_val(args, "--view") ?? "iso")
+                write_export(doc, res, out_p, args.contains("--ascii"), preset) catch { e => {
+                    std.sys.Stdio.eprintln(e.why)
+                    return .Some(1)
+                } }
+                println("Wrote $out_p")
+            }
+            .Some(0)
+        }
+        "export" => {
+            if args.len() < 3 {
+                std.sys.Stdio.eprintln("Usage: hcad export <in.bcad> <out.{stl|obj|step|dxf|svg}> [--ascii] [--view PRESET]")
+                return .Some(2)
+            }
+            let doc = load_document(args[1]) catch { e => {
+                std.sys.Stdio.eprintln(e.why)
+                return .Some(1)
+            } }
+            let res = doc.rebuild()
+            let preset = parse_preset(flag_val(args, "--view") ?? "iso")
+            write_export(doc, res, args[2], args.contains("--ascii"), preset) catch { e => {
+                std.sys.Stdio.eprintln(e.why)
+                return .Some(1)
+            } }
+            println("Exported ${args[2]}")
+            .Some(0)
+        }
+        "render" => {
+            if args.len() < 3 {
+                std.sys.Stdio.eprintln("Usage: hcad render <in.bcad> <out.png> [--width W] [--height H] [--view PRESET] [--mode MODE] [--theme dark|light]")
+                return .Some(2)
+            }
+            let doc = load_document(args[1]) catch { e => {
+                std.sys.Stdio.eprintln(e.why)
+                return .Some(1)
+            } }
+            let res = doc.rebuild()
+            let w = parse_u32_opt(args, "--width", 800)
+            let h = parse_u32_opt(args, "--height", 600)
+            let preset = parse_preset(flag_val(args, "--view") ?? "iso")
+            let mode = parse_mode(flag_val(args, "--mode") ?? "edges")
+            let theme = parse_theme(flag_val(args, "--theme") ?? "dark")
+            write_render_png(doc, res, args[2], w, h, preset, mode, theme) catch { e => {
+                std.sys.Stdio.eprintln(e.why)
+                return .Some(1)
+            } }
+            println("Rendered ${args[2]} (${w}x${h})")
+            .Some(0)
+        }
+        "run" => {
+            let sess = if flag_val(args, "--in") is .Some(in_p) {
+                let doc = load_document(in_p) catch { e => {
+                    std.sys.Stdio.eprintln(e.why)
+                    return .Some(1)
+                } }
+                cad_engine.CadSession.from_doc(move doc)
+            } else if flag_val(args, "--sample") is .Some(samp) {
+                let s = cad_engine.CadSession.new("Run")
+                let _ = cad_engine.execute_json(mut s, "doc.sample", "{\"sample\":\"$samp\"}")
+                s
+            } else {
+                cad_engine.CadSession.new("ScriptPart")
+            }
+            if flag_val(args, "--script") is .Some(sp) {
+                let txt = std.sys.Fs.read_text(sp) catch { _ => {
+                    std.sys.Stdio.eprintln("Cannot read script $sp")
+                    return .Some(1)
+                } }
+                for r in cad_engine.run_script(mut sess, txt) {
+                    if r.message != "" { println(r.message) }
+                    if !r.ok { return .Some(1) }
+                }
+            }
+            for i in 0..args.len() {
+                if args[i] == "--cmd" && i + 1 < args.len() {
+                    let r = cad_engine.execute_line(mut sess, args[i + 1])
+                    if r.message != "" { println(r.message) }
+                    if !r.ok { return .Some(1) }
+                }
+            }
+            if flag_val(args, "--save") is .Some(sp) {
+                let txt = cad_io.write_project_json(sess.doc)
+                std.sys.write_text(sp, txt) catch { _ => {
+                    std.sys.Stdio.eprintln("Failed to save $sp")
+                    return .Some(1)
+                } }
+                println("Saved $sp")
+            }
+            if flag_val(args, "--export") is .Some(ep) {
+                let preset = parse_preset(flag_val(args, "--view") ?? "iso")
+                write_export(sess.doc, sess.doc.rebuild(), ep, args.contains("--ascii"), preset) catch { e => {
+                    std.sys.Stdio.eprintln(e.why)
+                    return .Some(1)
+                } }
+                println("Exported $ep")
+            }
+            if flag_val(args, "--render") is .Some(rp) {
+                let w = parse_u32_opt(args, "--width", 800)
+                let h = parse_u32_opt(args, "--height", 600)
+                let preset = parse_preset(flag_val(args, "--view") ?? "iso")
+                let mode = parse_mode(flag_val(args, "--mode") ?? "edges")
+                let theme = parse_theme(flag_val(args, "--theme") ?? "dark")
+                write_render_png(sess.doc, sess.doc.rebuild(), rp, w, h, preset, mode, theme) catch { e => {
+                    std.sys.Stdio.eprintln(e.why)
+                    return .Some(1)
+                } }
+                println("Rendered $rp (${w}x${h})")
+            }
+            .Some(0)
+        }
+        _ => .None
+    }
+}

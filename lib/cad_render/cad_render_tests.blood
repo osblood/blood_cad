@@ -1,0 +1,53 @@
+/// Unit tests for 3D orbit camera, software z-buffered renderer, PNG export, and GPU canvas projection.
+namespace cad_render
+
+test "Camera presets, orbit, zoom, and fit_bounds behave consistently" {
+    let cam = Camera.iso()
+    let e0 = cam.eye()
+    assert e0.len() > 100.0
+    cam.orbit(30.0, 10.0)
+    assert cam.yaw_deg == 75.0 && cam.pitch_deg == 42.0
+    cam.zoom(0.5)
+    assert cam.distance == 60.0
+    let box_bounds = cad_kernel.make_box(40.0, 20.0, 10.0, true).bounds()
+    cam.fit_bounds(box_bounds)
+    assert cam.distance > 40.0
+    let top = Camera.from_preset(.Top, 80.0, cad_math.Vec3.zero())
+    assert top.orthographic && top.eye().z > 75.0
+}
+
+test "Software renderer produces non-empty shaded pixels and valid PNG bytes" {
+    let doc = cad_kernel.sample_bracket()
+    let res = doc.rebuild()
+    let cam = Camera.iso()
+    cam.fit_bounds(res.props.bounds)
+    let fb = render_viewport(res.bodies, doc.sketches, cam, .ShadedEdges, .Dark, 160, 120)
+    assert fb.width == 160 && fb.height == 120 && fb.pixels.len() == 160 * 120 * 4
+    // Check that center area contains shaded geometry distinct from dark background
+    let bright_pixels: u64 = 0
+    for i in 0..(160u64 * 120u64) {
+        let r = fb.pixels[i * 4]
+        let g = fb.pixels[i * 4 + 1]
+        let b = fb.pixels[i * 4 + 2]
+        if r > 60 || g > 90 || b > 120 { bright_pixels += 1 }
+    }
+    assert bright_pixels > 800
+
+    let png = fb.to_png()?
+    assert png.len() > 500
+    assert png[0] == 137u8 && png[1] == 80u8 && png[2] == 78u8 && png[3] == 71u8
+}
+
+test "Wireframe, XRay, Gooch, and Light theme modes render cleanly" {
+    let doc = cad_kernel.sample_sketch_part()
+    let res = doc.rebuild()
+    let cam = Camera.iso()
+    cam.fit_bounds(res.props.bounds)
+    let wf = render_viewport(res.bodies, doc.sketches, cam, .Wireframe, .Light, 120, 90)
+    let xr = render_viewport(res.bodies, doc.sketches, cam, .XRay, .Dark, 120, 90)
+    let go = render_viewport(res.bodies, doc.sketches, cam, .Gooch, .Dark, 120, 90)
+    assert wf.pixels.len() == 120 * 90 * 4 && xr.pixels.len() == 120 * 90 * 4 && go.pixels.len() == 120 * 90 * 4
+
+    let cs = project_scene_for_canvas(res.bodies, doc.sketches, cam, .ShadedEdges, .Dark, 640.0, 480.0)
+    assert cs.tris.len() > 0 && cs.edges.len() > 0 && cs.grid.len() > 0 && cs.sketch_lines.len() > 0 && cs.triad.len() == 3
+}

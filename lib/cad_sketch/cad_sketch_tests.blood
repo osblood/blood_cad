@@ -1,0 +1,77 @@
+/// Unit tests for 2D parametric sketch entities, constraint solver convergence, and profile extraction.
+namespace cad_sketch
+
+fn approx(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol }
+
+test "Constrained rectangle converges to exact width, height, and area" {
+    let sk = Sketch.new("RectSketch", .XY, 0.0)
+    let p0 = sk.add_point(0.0, 0.0, true)
+    let p1 = sk.add_point(12.0, 3.0, false)
+    let p2 = sk.add_point(15.0, 14.0, false)
+    let p3 = sk.add_point(-2.0, 8.0, false)
+    let _ = sk.add_line(p0, p1)
+    let _ = sk.add_line(p1, p2)
+    let _ = sk.add_line(p2, p3)
+    let _ = sk.add_line(p3, p0)
+    sk.add_constraint(.Horizontal { p0, p1 })
+    sk.add_constraint(.Vertical { p0: p1, p1: p2 })
+    sk.add_constraint(.Horizontal { p0: p2, p1: p3 })
+    sk.add_constraint(.Vertical { p0: p3, p1: p0 })
+    sk.add_constraint(.Distance { p0, p1, value: 40.0 })
+    sk.add_constraint(.Distance { p0: p1, p1: p2, value: 25.0 })
+
+    let rep = sk.solve(300, 1.0e-7)
+    assert rep.converged && rep.max_residual < 1.0e-6
+    let prof = sk.to_closed_profile(32)
+    assert prof.len() == 4
+    let area = polygon_signed_area(prof)
+    assert approx(area, 1000.0, 1.0e-3)
+}
+
+test "Right triangle with perpendicular and equal-length constraints converges" {
+    let sk = Sketch.new("TriSketch", .XY, 0.0)
+    let p0 = sk.add_point(0.0, 0.0, true)
+    let p1 = sk.add_point(10.0, 0.0, true)
+    let p2 = sk.add_point(4.0, 7.0, false)
+    let _ = sk.add_line(p0, p1)
+    let _ = sk.add_line(p0, p2)
+    let _ = sk.add_line(p1, p2)
+    sk.add_constraint(.Perpendicular { a0: p0, a1: p1, b0: p0, b1: p2 })
+    sk.add_constraint(.EqualLength { a0: p0, a1: p1, b0: p0, b1: p2 })
+
+    let rep = sk.solve(300, 1.0e-7)
+    assert rep.converged
+    let .Some(pos) = sk.point_pos(p2) else { assert false; return () }
+    assert approx(pos.x, 0.0, 1.0e-5)
+    assert approx(std.f64.abs(pos.y), 10.0, 1.0e-5)
+}
+
+test "Parallel lines and tangent line-to-circle constraints converge" {
+    let sk = Sketch.new("TanSketch", .XY, 0.0)
+    let a0 = sk.add_point(0.0, 0.0, true)
+    let a1 = sk.add_point(20.0, 0.0, true)
+    let b0 = sk.add_point(0.0, 5.0, false)
+    let b1 = sk.add_point(20.0, 9.0, false)
+    let _ = sk.add_line(a0, a1)
+    let _ = sk.add_line(b0, b1)
+    sk.add_constraint(.Parallel { a0, a1, b0, b1 })
+    let cid = sk.add_circle(10.0, 8.0, 5.0)
+    sk.add_constraint(.Radius { entity_id: cid, value: 4.0 })
+    sk.add_constraint(.TangentLineCircle { a0, a1, entity_id: cid })
+
+    let rep = sk.solve(300, 1.0e-7)
+    assert rep.converged
+    let .Some(pb0) = sk.point_pos(b0) else { assert false; return () }
+    let .Some(pb1) = sk.point_pos(b1) else { assert false; return () }
+    assert approx(pb0.y, pb1.y, 1.0e-5)
+}
+
+test "Circle and regular polygon profile extraction" {
+    let sk = Sketch.new("CircleSketch", .XZ, 5.0)
+    let _ = sk.add_circle(0.0, 0.0, 10.0)
+    let prof = sk.to_closed_profile(64)
+    assert prof.len() == 64
+    let area = polygon_signed_area(prof)
+    let expected = std.f64.PI * 100.0
+    assert approx(area, expected, 1.0)
+}

@@ -1,0 +1,347 @@
+/// Iterative geometric constraint solver for 2D parametric sketches.
+namespace cad_sketch
+
+/// Solver convergence status.
+@derive(Copy, Eq, std.Json)
+pub enum SolveStatus {
+    Solved
+    UnderConstrained
+    OverConstrained
+    NotConverged
+}
+
+/// Result summary returned after solving a sketch.
+@derive(Copy, std.Json)
+pub struct SolveReport {
+    pub converged: bool
+    pub iterations: u64
+    pub max_residual: f64
+    pub dof: i64
+    pub status: SolveStatus
+}
+
+priv fn entity_circle_mut_radius(mut sk: Sketch, entity_id: u64, value: f64) -> f64 {
+    for i in 0..sk.entities.len() {
+        match sk.entities[i] {
+            .Circle { id, center, radius } if id == entity_id => {
+                let err = std.f64.abs(radius - value)
+                sk.entities[i] = .Circle { id, center, radius: std.f64.max(value, 1.0e-4) }
+                return err
+            }
+            .Arc { id, center, radius, start_angle, end_angle } if id == entity_id => {
+                let err = std.f64.abs(radius - value)
+                sk.entities[i] = .Arc { id, center, radius: std.f64.max(value, 1.0e-4), start_angle, end_angle }
+                return err
+            }
+            _ => {}
+        }
+    }
+    0.0
+}
+
+priv fn find_circle(sk: Sketch, entity_id: u64) -> Option<(u64, f64)> {
+    for e in sk.entities {
+        match e {
+            .Circle { id, center, radius } if id == entity_id => return .Some((center, radius))
+            .Arc { id, center, radius, start_angle: _, end_angle: _ } if id == entity_id => return .Some((center, radius))
+            _ => {}
+        }
+    }
+    .None
+}
+
+priv fn weight_of(sk: Sketch, idx: u64) -> f64 {
+    if sk.points[idx].fixed { 0.0 } else { 1.0 }
+}
+
+priv fn project_constraint(mut sk: Sketch, c: Constraint, relax: f64) -> f64 {
+    match c {
+        .Fixed { p, x, y } => {
+            let .Some(i) = sk.point_index(p) else { return 0.0 }
+            let dx = x - sk.points[i].x
+            let dy = y - sk.points[i].y
+            let err = std.f64.hypot(dx, dy)
+            sk.points[i].x = x
+            sk.points[i].y = y
+            sk.points[i].fixed = true
+            err
+        }
+        .PointX { p, value } => {
+            let .Some(i) = sk.point_index(p) else { return 0.0 }
+            let err = std.f64.abs(sk.points[i].x - value)
+            if !sk.points[i].fixed { sk.points[i].x += (value - sk.points[i].x) * relax }
+            err
+        }
+        .PointY { p, value } => {
+            let .Some(i) = sk.point_index(p) else { return 0.0 }
+            let err = std.f64.abs(sk.points[i].y - value)
+            if !sk.points[i].fixed { sk.points[i].y += (value - sk.points[i].y) * relax }
+            err
+        }
+        .Coincident { p0, p1 } => {
+            let .Some(i0) = sk.point_index(p0) else { return 0.0 }
+            let .Some(i1) = sk.point_index(p1) else { return 0.0 }
+            let dx = sk.points[i1].x - sk.points[i0].x
+            let dy = sk.points[i1].y - sk.points[i0].y
+            let err = std.f64.hypot(dx, dy)
+            let w0 = weight_of(sk, i0)
+            let w1 = weight_of(sk, i1)
+            let ws = w0 + w1
+            if ws > 0.0 {
+                let s0 = relax * w0 / ws
+                let s1 = relax * w1 / ws
+                sk.points[i0].x += dx * s0
+                sk.points[i0].y += dy * s0
+                sk.points[i1].x -= dx * s1
+                sk.points[i1].y -= dy * s1
+            }
+            err
+        }
+        .Horizontal { p0, p1 } => {
+            let .Some(i0) = sk.point_index(p0) else { return 0.0 }
+            let .Some(i1) = sk.point_index(p1) else { return 0.0 }
+            let dy = sk.points[i1].y - sk.points[i0].y
+            let err = std.f64.abs(dy)
+            let w0 = weight_of(sk, i0)
+            let w1 = weight_of(sk, i1)
+            let ws = w0 + w1
+            if ws > 0.0 {
+                sk.points[i0].y += dy * (relax * w0 / ws)
+                sk.points[i1].y -= dy * (relax * w1 / ws)
+            }
+            err
+        }
+        .Vertical { p0, p1 } => {
+            let .Some(i0) = sk.point_index(p0) else { return 0.0 }
+            let .Some(i1) = sk.point_index(p1) else { return 0.0 }
+            let dx = sk.points[i1].x - sk.points[i0].x
+            let err = std.f64.abs(dx)
+            let w0 = weight_of(sk, i0)
+            let w1 = weight_of(sk, i1)
+            let ws = w0 + w1
+            if ws > 0.0 {
+                sk.points[i0].x += dx * (relax * w0 / ws)
+                sk.points[i1].x -= dx * (relax * w1 / ws)
+            }
+            err
+        }
+        .Distance { p0, p1, value } => {
+            let .Some(i0) = sk.point_index(p0) else { return 0.0 }
+            let .Some(i1) = sk.point_index(p1) else { return 0.0 }
+            let dx = sk.points[i1].x - sk.points[i0].x
+            let dy = sk.points[i1].y - sk.points[i0].y
+            let dist = std.f64.hypot(dx, dy)
+            let err = std.f64.abs(dist - value)
+            let w0 = weight_of(sk, i0)
+            let w1 = weight_of(sk, i1)
+            let ws = w0 + w1
+            if ws > 0.0 {
+                let ux = if dist > cad_math.EPS { dx / dist } else { 1.0 }
+                let uy = if dist > cad_math.EPS { dy / dist } else { 0.0 }
+                let diff = dist - value
+                sk.points[i0].x += ux * diff * (relax * w0 / ws)
+                sk.points[i0].y += uy * diff * (relax * w0 / ws)
+                sk.points[i1].x -= ux * diff * (relax * w1 / ws)
+                sk.points[i1].y -= uy * diff * (relax * w1 / ws)
+            }
+            err
+        }
+        .Parallel { a0, a1, b0, b1 } => {
+            let .Some(ia0) = sk.point_index(a0) else { return 0.0 }
+            let .Some(ia1) = sk.point_index(a1) else { return 0.0 }
+            let .Some(ib0) = sk.point_index(b0) else { return 0.0 }
+            let .Some(ib1) = sk.point_index(b1) else { return 0.0 }
+            let ax = sk.points[ia1].x - sk.points[ia0].x
+            let ay = sk.points[ia1].y - sk.points[ia0].y
+            let bx = sk.points[ib1].x - sk.points[ib0].x
+            let by = sk.points[ib1].y - sk.points[ib0].y
+            let la = std.f64.hypot(ax, ay)
+            let lb = std.f64.hypot(bx, by)
+            if la <= cad_math.EPS || lb <= cad_math.EPS { return 0.0 }
+            // Residual r = (ax*by - ay*bx) / (la * lb)
+            let r = (ax * by - ay * bx) / (la * lb)
+            // Gradient of f = ax*by - ay*bx w.r.t. (a0, a1, b0, b1)
+            let ga0x = -by
+            let ga0y = bx
+            let ga1x = by
+            let ga1y = -bx
+            let gb0x = ay
+            let gb0y = -ax
+            let gb1x = -ay
+            let gb1y = ax
+            let wa0 = weight_of(sk, ia0)
+            let wa1 = weight_of(sk, ia1)
+            let wb0 = weight_of(sk, ib0)
+            let wb1 = weight_of(sk, ib1)
+            let denom =
+                wa0 * (ga0x * ga0x + ga0y * ga0y) +
+                wa1 * (ga1x * ga1x + ga1y * ga1y) +
+                wb0 * (gb0x * gb0x + gb0y * gb0y) +
+                wb1 * (gb1x * gb1x + gb1y * gb1y)
+            if denom > cad_math.EPS {
+                let f = ax * by - ay * bx
+                let lam = -relax * f / denom
+                sk.points[ia0].x += wa0 * lam * ga0x
+                sk.points[ia0].y += wa0 * lam * ga0y
+                sk.points[ia1].x += wa1 * lam * ga1x
+                sk.points[ia1].y += wa1 * lam * ga1y
+                sk.points[ib0].x += wb0 * lam * gb0x
+                sk.points[ib0].y += wb0 * lam * gb0y
+                sk.points[ib1].x += wb1 * lam * gb1x
+                sk.points[ib1].y += wb1 * lam * gb1y
+            }
+            std.f64.abs(r)
+        }
+        .Perpendicular { a0, a1, b0, b1 } => {
+            let .Some(ia0) = sk.point_index(a0) else { return 0.0 }
+            let .Some(ia1) = sk.point_index(a1) else { return 0.0 }
+            let .Some(ib0) = sk.point_index(b0) else { return 0.0 }
+            let .Some(ib1) = sk.point_index(b1) else { return 0.0 }
+            let ax = sk.points[ia1].x - sk.points[ia0].x
+            let ay = sk.points[ia1].y - sk.points[ia0].y
+            let bx = sk.points[ib1].x - sk.points[ib0].x
+            let by = sk.points[ib1].y - sk.points[ib0].y
+            let la = std.f64.hypot(ax, ay)
+            let lb = std.f64.hypot(bx, by)
+            if la <= cad_math.EPS || lb <= cad_math.EPS { return 0.0 }
+            let f = ax * bx + ay * by
+            let r = f / (la * lb)
+            let ga0x = -bx
+            let ga0y = -by
+            let ga1x = bx
+            let ga1y = by
+            let gb0x = -ax
+            let gb0y = -ay
+            let gb1x = ax
+            let gb1y = ay
+            let wa0 = weight_of(sk, ia0)
+            let wa1 = weight_of(sk, ia1)
+            let wb0 = weight_of(sk, ib0)
+            let wb1 = weight_of(sk, ib1)
+            let denom =
+                wa0 * (ga0x * ga0x + ga0y * ga0y) +
+                wa1 * (ga1x * ga1x + ga1y * ga1y) +
+                wb0 * (gb0x * gb0x + gb0y * gb0y) +
+                wb1 * (gb1x * gb1x + gb1y * gb1y)
+            if denom > cad_math.EPS {
+                let lam = -relax * f / denom
+                sk.points[ia0].x += wa0 * lam * ga0x
+                sk.points[ia0].y += wa0 * lam * ga0y
+                sk.points[ia1].x += wa1 * lam * ga1x
+                sk.points[ia1].y += wa1 * lam * ga1y
+                sk.points[ib0].x += wb0 * lam * gb0x
+                sk.points[ib0].y += wb0 * lam * gb0y
+                sk.points[ib1].x += wb1 * lam * gb1x
+                sk.points[ib1].y += wb1 * lam * gb1y
+            }
+            std.f64.abs(r)
+        }
+        .EqualLength { a0, a1, b0, b1 } => {
+            let .Some(ia0) = sk.point_index(a0) else { return 0.0 }
+            let .Some(ia1) = sk.point_index(a1) else { return 0.0 }
+            let .Some(ib0) = sk.point_index(b0) else { return 0.0 }
+            let .Some(ib1) = sk.point_index(b1) else { return 0.0 }
+            let ax = sk.points[ia1].x - sk.points[ia0].x
+            let ay = sk.points[ia1].y - sk.points[ia0].y
+            let bx = sk.points[ib1].x - sk.points[ib0].x
+            let by = sk.points[ib1].y - sk.points[ib0].y
+            let la = std.f64.hypot(ax, ay)
+            let lb = std.f64.hypot(bx, by)
+            if la <= cad_math.EPS || lb <= cad_math.EPS { return 0.0 }
+            let diff = la - lb
+            let uax = ax / la
+            let uay = ay / la
+            let ubx = bx / lb
+            let uby = by / lb
+            let wa0 = weight_of(sk, ia0)
+            let wa1 = weight_of(sk, ia1)
+            let wb0 = weight_of(sk, ib0)
+            let wb1 = weight_of(sk, ib1)
+            let denom = wa0 + wa1 + wb0 + wb1
+            if denom > 0.0 {
+                let s = relax * diff / denom
+                sk.points[ia0].x += wa0 * s * uax
+                sk.points[ia0].y += wa0 * s * uay
+                sk.points[ia1].x -= wa1 * s * uax
+                sk.points[ia1].y -= wa1 * s * uay
+                sk.points[ib0].x -= wb0 * s * ubx
+                sk.points[ib0].y -= wb0 * s * uby
+                sk.points[ib1].x += wb1 * s * ubx
+                sk.points[ib1].y += wb1 * s * uby
+            }
+            std.f64.abs(diff)
+        }
+        .Radius { entity_id, value } => entity_circle_mut_radius(mut sk, entity_id, value)
+        .TangentLineCircle { a0, a1, entity_id } => {
+            let .Some(ia0) = sk.point_index(a0) else { return 0.0 }
+            let .Some(ia1) = sk.point_index(a1) else { return 0.0 }
+            let .Some((cid, radius)) = find_circle(sk, entity_id) else { return 0.0 }
+            let .Some(ic) = sk.point_index(cid) else { return 0.0 }
+            let ax = sk.points[ia1].x - sk.points[ia0].x
+            let ay = sk.points[ia1].y - sk.points[ia0].y
+            let la = std.f64.hypot(ax, ay)
+            if la <= cad_math.EPS { return 0.0 }
+            let nx = -ay / la
+            let ny = ax / la
+            let signed_d = (sk.points[ic].x - sk.points[ia0].x) * nx + (sk.points[ic].y - sk.points[ia0].y) * ny
+            let sign = if signed_d >= 0.0 { 1.0 } else { -1.0 }
+            let err = std.f64.abs(signed_d) - radius
+            let wc = weight_of(sk, ic)
+            let wa0 = weight_of(sk, ia0)
+            let wa1 = weight_of(sk, ia1)
+            let denom = wc + 0.5 * (wa0 + wa1)
+            if denom > 0.0 {
+                let s = relax * err * sign / denom
+                sk.points[ic].x -= wc * s * nx
+                sk.points[ic].y -= wc * s * ny
+                sk.points[ia0].x += 0.5 * wa0 * s * nx
+                sk.points[ia0].y += 0.5 * wa0 * s * ny
+                sk.points[ia1].x += 0.5 * wa1 * s * nx
+                sk.points[ia1].y += 0.5 * wa1 * s * ny
+            }
+            std.f64.abs(err)
+        }
+    }
+}
+
+priv fn count_constraint_eqs(c: Constraint) -> i64 {
+    match c {
+        .Coincident { .. } | .Fixed { .. } => 2
+        _ => 1
+    }
+}
+
+/// Solve all geometric and dimensional constraints in `sk` iteratively until convergence.
+pub fn Sketch.solve(mut sk: Sketch, max_iters: u64, tol: f64) -> SolveReport {
+    let free_dof: i64 = 0
+    for p in sk.points {
+        if !p.fixed { free_dof += 2 }
+    }
+    let eqs: i64 = 0
+    for c in sk.constraints { eqs += count_constraint_eqs(c) }
+    let dof = free_dof - eqs
+
+    if sk.constraints.is_empty() {
+        return SolveReport { converged: true, iterations: 0, max_residual: 0.0, dof, status: .Solved }
+    }
+
+    let iters: u64 = 0
+    let max_res: f64 = 0.0
+    let converged = for it in 0..max_iters {
+        iters = it + 1
+        max_res = 0.0
+        for c in sk.constraints {
+            let r = project_constraint(mut sk, c, 0.85)
+            if r > max_res { max_res = r }
+        }
+        if max_res <= tol { break true }
+    } else { false }
+    let status: SolveStatus = if converged {
+        if dof > 0 { .UnderConstrained } else { .Solved }
+    } else if dof < 0 {
+        .OverConstrained
+    } else {
+        .NotConverged
+    }
+    SolveReport { converged, iterations: iters, max_residual: max_res, dof, status }
+}

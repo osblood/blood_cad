@@ -1,0 +1,8 @@
+/// Parametric 3D solid modeling kernel: primitives, extrude, revolve, BSP CSG booleans, patterns, feature tree, and undo/redo history.
+Package {
+    name: "cad_kernel"
+    deps: [
+        Dep { name: "cad_math", source: .Path { path: "../cad_math" } }
+        Dep { name: "cad_sketch", source: .Path { path: "../cad_sketch" } }
+    ]
+}

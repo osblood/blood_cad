@@ -1,0 +1,157 @@
+/// Binary and ASCII STL (Stereolithography) mesh reader and writer.
+namespace cad_io
+
+/// I/O and format parsing error for CAD codecs.
+pub struct IoErr {
+    pub why: str
+}
+
+/// Format an `f64` cleanly with up to 6 decimal places (trimming trailing zeros).
+pub fn fmt_f64(x: f64) -> str {
+    let v = if std.f64.abs(x) < 5.0e-7 { 0.0 } else { x }
+    let neg = v < 0.0
+    let a = std.f64.abs(v)
+    let scaled = std.f64.round(a * 1_000_000.0).to_u64()
+    let whole = scaled / 1_000_000
+    let frac = scaled % 1_000_000
+    let out = if neg { "-$whole" } else { "$whole" }
+    if frac == 0 { return out }
+    let d1 = (frac / 100_000) % 10
+    let d2 = (frac / 10_000) % 10
+    let d3 = (frac / 1_000) % 10
+    let d4 = (frac / 100) % 10
+    let d5 = (frac / 10) % 10
+    let d6 = frac % 10
+    let fstr = "$d1$d2$d3$d4$d5$d6"
+    let end = fstr.len()
+    while end > 0 && fstr.byte(end - 1) == '0' { end -= 1 }
+    out.push(".")
+    out.push(fstr[0..end].clone())
+    out
+}
+
+priv fn read_u32_le(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24)
+}
+
+priv fn read_f32_le(b: [u8], at: u64) -> f64 {
+    std.f32.from_bits(read_u32_le(b, at)).to_f64()
+}
+
+priv fn push_f32_le(mut out: std.bytes.Bytes, v: f64) {
+    out.push_u32_le(std.f32.to_bits(v.to_f32()))
+}
+
+/// Encode a `TriMesh` into standard binary STL bytes (80-byte header + u32 count + 50 bytes/triangle).
+pub fn write_stl_binary(mesh: cad_math.TriMesh, header_label: str) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(84 + mesh.tris.len() * 50)
+    let hdr = std.bytes.of_str("blood_cad binary STL: $header_label")
+    for i in 0..80u64 {
+        if i < hdr.len() { out.push_byte(hdr[i]) } else { out.push_byte(0u8) }
+    }
+    out.push_u32_le(mesh.tris.len().to_u32())
+    for i in 0..mesh.tris.len() {
+        let t = mesh.tri_at(i)
+        push_f32_le(mut out, t.normal.x)
+        push_f32_le(mut out, t.normal.y)
+        push_f32_le(mut out, t.normal.z)
+        push_f32_le(mut out, t.a.x)
+        push_f32_le(mut out, t.a.y)
+        push_f32_le(mut out, t.a.z)
+        push_f32_le(mut out, t.b.x)
+        push_f32_le(mut out, t.b.y)
+        push_f32_le(mut out, t.b.z)
+        push_f32_le(mut out, t.c.x)
+        push_f32_le(mut out, t.c.y)
+        push_f32_le(mut out, t.c.z)
+        out.push_u16_le(0u16)
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Encode a `TriMesh` into human-readable ASCII STL text.
+pub fn write_stl_ascii(mesh: cad_math.TriMesh, solid_name: str) -> str {
+    let name = if solid_name.trim() == "" { "blood_cad" } else { solid_name.trim().replace(" ", "_") }
+    let out = "solid $name\n"
+    for i in 0..mesh.tris.len() {
+        let t = mesh.tri_at(i)
+        out.push("  facet normal ${fmt_f64(t.normal.x)} ${fmt_f64(t.normal.y)} ${fmt_f64(t.normal.z)}\n")
+        out.push("    outer loop\n")
+        out.push("      vertex ${fmt_f64(t.a.x)} ${fmt_f64(t.a.y)} ${fmt_f64(t.a.z)}\n")
+        out.push("      vertex ${fmt_f64(t.b.x)} ${fmt_f64(t.b.y)} ${fmt_f64(t.b.z)}\n")
+        out.push("      vertex ${fmt_f64(t.c.x)} ${fmt_f64(t.c.y)} ${fmt_f64(t.c.z)}\n")
+        out.push("    endloop\n")
+        out.push("  endfacet\n")
+    }
+    out.push("endsolid $name\n")
+    out
+}
+
+/// Decode binary STL bytes into a `TriMesh`.
+pub fn read_stl_binary(data: [u8]) -> cad_math.TriMesh fails { IoErr } {
+    if data.len() < 84 { fail IoErr { why: "Binary STL too short (< 84 bytes)" } }
+    let count = read_u32_le(data, 80).to_u64()
+    let expected = 84 + count * 50
+    if data.len() < expected {
+        fail IoErr { why: "Binary STL truncated: expected $expected bytes for $count triangles, got ${data.len()}" }
+    }
+    let m = cad_math.TriMesh.new()
+    for i in 0..count {
+        let off = 84 + i * 50 + 12
+        let a = cad_math.Vec3.new(read_f32_le(data, off), read_f32_le(data, off + 4), read_f32_le(data, off + 8))
+        let b = cad_math.Vec3.new(read_f32_le(data, off + 12), read_f32_le(data, off + 16), read_f32_le(data, off + 20))
+        let c = cad_math.Vec3.new(read_f32_le(data, off + 24), read_f32_le(data, off + 28), read_f32_le(data, off + 32))
+        m.push_tri_points(a, b, c)
+    }
+    m
+}
+
+priv fn split_ws(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let raw = s.trim().replace("\t", " ").split(" ")
+    for p in raw {
+        let t = p.trim()
+        if t != "" { out.push(t) }
+    }
+    out
+}
+
+/// Decode ASCII STL text into a `TriMesh`.
+pub fn read_stl_ascii(text: str) -> cad_math.TriMesh fails { IoErr } {
+    let m = cad_math.TriMesh.new()
+    let verts: Vec<cad_math.Vec3> = []
+    for line in text.lines() {
+        let t = line.trim()
+        if t.starts_with("vertex ") {
+            let parts = split_ws(t)
+            if parts.len() >= 4 {
+                let x = std.num.parse_f64(parts[1]) catch { _ => fail IoErr { why: "Invalid STL vertex X: ${parts[1]}" } }
+                let y = std.num.parse_f64(parts[2]) catch { _ => fail IoErr { why: "Invalid STL vertex Y: ${parts[2]}" } }
+                let z = std.num.parse_f64(parts[3]) catch { _ => fail IoErr { why: "Invalid STL vertex Z: ${parts[3]}" } }
+                verts.push(cad_math.Vec3.new(x, y, z))
+                if verts.len() == 3 {
+                    m.push_tri_points(verts[0], verts[1], verts[2])
+                    verts.clear()
+                }
+            }
+        }
+    }
+    if m.is_empty() { fail IoErr { why: "No triangles found in ASCII STL" } }
+    m
+}
+
+/// Auto-detect binary vs ASCII STL and decode into a `TriMesh`.
+pub fn read_stl(data: [u8]) -> cad_math.TriMesh fails { IoErr } {
+    if data.len() >= 84 {
+        let count = read_u32_le(data, 80).to_u64()
+        if 84 + count * 50 == data.len() {
+            return read_stl_binary(data)?
+        }
+    }
+    let text = std.text.from_utf8_slice(data) catch { _ => return read_stl_binary(data)? }
+    if text.trim().starts_with("solid") {
+        let res = try read_stl_ascii(text)
+        if res is .Ok(m) { return m }
+    }
+    read_stl_binary(data)?
+}

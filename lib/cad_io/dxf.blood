@@ -1,0 +1,121 @@
+/// ASCII DXF (R2000 / AC1015) 2D sketch writer and entity reader.
+namespace cad_io
+
+/// Export a 2D `Sketch` to standard ASCII DXF containing LINE, CIRCLE, ARC, LWPOLYLINE, and POINT entities.
+pub fn write_dxf_sketch(sk: cad_sketch.Sketch) -> str {
+    let out = "0\nSECTION\n2\nHEADER\n9\n$$ACADVER\n1\nAC1015\n0\nENDSEC\n"
+    out.push("0\nSECTION\n2\nENTITIES\n")
+    for e in sk.entities {
+        match e {
+            .Line { id: _, p0, p1 } => {
+                if sk.point_pos(p0) is .Some(a) && sk.point_pos(p1) is .Some(b) {
+                    out.push("0\nLINE\n8\n0\n10\n${fmt_f64(a.x)}\n20\n${fmt_f64(a.y)}\n30\n0.0\n11\n${fmt_f64(b.x)}\n21\n${fmt_f64(b.y)}\n31\n0.0\n")
+                }
+            }
+            .Circle { id: _, center, radius } => {
+                if sk.point_pos(center) is .Some(c) {
+                    out.push("0\nCIRCLE\n8\n0\n10\n${fmt_f64(c.x)}\n20\n${fmt_f64(c.y)}\n30\n0.0\n40\n${fmt_f64(radius)}\n")
+                }
+            }
+            .Arc { id: _, center, radius, start_angle, end_angle } => {
+                if sk.point_pos(center) is .Some(c) {
+                    let a0 = cad_math.rad_to_deg(start_angle)
+                    let a1 = cad_math.rad_to_deg(end_angle)
+                    out.push("0\nARC\n8\n0\n10\n${fmt_f64(c.x)}\n20\n${fmt_f64(c.y)}\n30\n0.0\n40\n${fmt_f64(radius)}\n50\n${fmt_f64(a0)}\n51\n${fmt_f64(a1)}\n")
+                }
+            }
+            .Polygon { id: _, points, closed } => {
+                if points.len() >= 2 {
+                    out.push("0\nLWPOLYLINE\n8\n0\n90\n${points.len()}\n70\n${if closed { 1u64 } else { 0u64 }}\n")
+                    for pid in points {
+                        if sk.point_pos(pid) is .Some(p) {
+                            out.push("10\n${fmt_f64(p.x)}\n20\n${fmt_f64(p.y)}\n")
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out.push("0\nENDSEC\n0\nEOF\n")
+    out
+}
+
+/// Export a 3D mesh's XY orthographic wireframe edges as ASCII DXF LINE entities.
+pub fn write_dxf_mesh_xy(mesh: cad_math.TriMesh) -> str {
+    let out = "0\nSECTION\n2\nHEADER\n9\n$$ACADVER\n1\nAC1015\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n"
+    for t in mesh.tris {
+        let a = mesh.verts[t.a]
+        let b = mesh.verts[t.b]
+        let c = mesh.verts[t.c]
+        out.push("0\nLINE\n8\n0\n10\n${fmt_f64(a.x)}\n20\n${fmt_f64(a.y)}\n30\n${fmt_f64(a.z)}\n11\n${fmt_f64(b.x)}\n21\n${fmt_f64(b.y)}\n31\n${fmt_f64(b.z)}\n")
+        out.push("0\nLINE\n8\n0\n10\n${fmt_f64(b.x)}\n20\n${fmt_f64(b.y)}\n30\n${fmt_f64(b.z)}\n11\n${fmt_f64(c.x)}\n21\n${fmt_f64(c.y)}\n31\n${fmt_f64(c.z)}\n")
+        out.push("0\nLINE\n8\n0\n10\n${fmt_f64(c.x)}\n20\n${fmt_f64(c.y)}\n30\n${fmt_f64(c.z)}\n11\n${fmt_f64(a.x)}\n21\n${fmt_f64(a.y)}\n31\n${fmt_f64(a.z)}\n")
+    }
+    out.push("0\nENDSEC\n0\nEOF\n")
+    out
+}
+
+priv fn flush_dxf_entity(mut sk: cad_sketch.Sketch, kind: str, x0: f64, y0: f64, x1: f64, y1: f64, rad: f64, a0: f64, a1: f64) {
+    if kind == "LINE" {
+        let p0 = sk.add_point(x0, y0, false)
+        let p1 = sk.add_point(x1, y1, false)
+        let _ = sk.add_line(p0, p1)
+    } else if kind == "CIRCLE" {
+        let _ = sk.add_circle(x0, y0, rad)
+    } else if kind == "ARC" {
+        let _ = sk.add_arc(x0, y0, rad, cad_math.deg_to_rad(a0), cad_math.deg_to_rad(a1))
+    }
+}
+
+/// Read basic 2D entities (LINE, CIRCLE, ARC) from an ASCII DXF file into a `Sketch`.
+pub fn read_dxf_sketch(text: str, name: str) -> cad_sketch.Sketch {
+    let lines = text.lines()
+    let sk = cad_sketch.Sketch.new(name, .XY, 0.0)
+    let in_entities = false
+    let cur = ""
+    let x0: f64 = 0.0
+    let y0: f64 = 0.0
+    let x1: f64 = 0.0
+    let y1: f64 = 0.0
+    let rad: f64 = 1.0
+    let a0: f64 = 0.0
+    let a1: f64 = 360.0
+
+    let i: u64 = 0
+    while i + 1 < lines.len() {
+        let code = lines[i].trim()
+        let val = lines[i + 1].trim()
+        i += 2
+        if code == "2" && val == "ENTITIES" {
+            in_entities = true
+            continue
+        }
+        if !in_entities { continue }
+        if code == "0" {
+            flush_dxf_entity(mut sk, cur, x0, y0, x1, y1, rad, a0, a1)
+            cur = ""
+            x0 = 0.0
+            y0 = 0.0
+            x1 = 0.0
+            y1 = 0.0
+            rad = 1.0
+            a0 = 0.0
+            a1 = 360.0
+            if val == "ENDSEC" || val == "EOF" {
+                in_entities = false
+            } else if val == "LINE" || val == "CIRCLE" || val == "ARC" {
+                cur = val.clone()
+            }
+        } else if cur != "" {
+            if code == "10" { x0 = std.num.parse_f64(val) catch { std.Malformed => 0.0 } }
+            else if code == "20" { y0 = std.num.parse_f64(val) catch { std.Malformed => 0.0 } }
+            else if code == "11" { x1 = std.num.parse_f64(val) catch { std.Malformed => 0.0 } }
+            else if code == "21" { y1 = std.num.parse_f64(val) catch { std.Malformed => 0.0 } }
+            else if code == "40" { rad = std.num.parse_f64(val) catch { std.Malformed => 1.0 } }
+            else if code == "50" { a0 = std.num.parse_f64(val) catch { std.Malformed => 0.0 } }
+            else if code == "51" { a1 = std.num.parse_f64(val) catch { std.Malformed => 360.0 } }
+        }
+    }
+    flush_dxf_entity(mut sk, cur, x0, y0, x1, y1, rad, a0, a1)
+    sk
+}

@@ -1,0 +1,636 @@
+/// Unified JSON command registry and CADCraft-style command-line interpreter.
+namespace cad_engine
+
+/// Metadata describing one registered CAD engine command.
+@derive(std.Json)
+pub struct CommandInfo {
+    pub id: str
+    pub category: str
+    pub summary: str
+    pub params: str
+}
+
+/// Reply returned by executing any engine command.
+@derive(std.Json)
+pub struct CommandReply {
+    pub ok: bool
+    pub message: str
+    pub feature_id: Option<u64> = .None
+    pub data_json: str = "{}"
+}
+
+/// Return the complete catalog of registered commands for CLI discovery, help, and agents.
+pub fn list_commands() -> Vec<CommandInfo> {
+    [
+        CommandInfo { id: "doc.new", category: "Document", summary: "Create a new empty part document", params: "{\"name\":\"Part\"}" }
+        CommandInfo { id: "doc.sample", category: "Document", summary: "Load a built-in sample (bracket|flange|sketch)", params: "{\"sample\":\"bracket\"}" }
+        CommandInfo { id: "doc.info", category: "Document", summary: "Summarize features, sketches, and mesh stats", params: "{}" }
+        CommandInfo { id: "doc.measure", category: "Document", summary: "Compute exact volume, surface area, centroid, and bounds", params: "{}" }
+        CommandInfo { id: "doc.undo", category: "Document", summary: "Undo the previous modeling operation", params: "{}" }
+        CommandInfo { id: "doc.redo", category: "Document", summary: "Redo the previously undone operation", params: "{}" }
+        CommandInfo { id: "feature.box", category: "Solid", summary: "Add a parametric box primitive", params: "{\"w\":30,\"d\":20,\"h\":10,\"centered\":true,\"name\":\"Box\"}" }
+        CommandInfo { id: "feature.cylinder", category: "Solid", summary: "Add a parametric cylinder along Z", params: "{\"radius\":10,\"height\":24,\"segments\":28,\"centered\":true}" }
+        CommandInfo { id: "feature.sphere", category: "Solid", summary: "Add a UV sphere centered at origin", params: "{\"radius\":14,\"rings\":16,\"segments\":24}" }
+        CommandInfo { id: "feature.cone", category: "Solid", summary: "Add a cone or frustum along Z", params: "{\"radius_bottom\":12,\"radius_top\":0,\"height\":24,\"segments\":24}" }
+        CommandInfo { id: "feature.torus", category: "Solid", summary: "Add a torus around the Z axis", params: "{\"major_radius\":18,\"minor_radius\":5,\"major_segs\":28,\"minor_segs\":16}" }
+        CommandInfo { id: "feature.chamfer_box", category: "Solid", summary: "Add a box with uniform 45-degree chamfered edges", params: "{\"w\":40,\"d\":30,\"h\":14,\"bevel\":2.5}" }
+        CommandInfo { id: "feature.extrude", category: "Solid", summary: "Extrude a closed 2D sketch along its plane normal", params: "{\"sketch_index\":0,\"depth\":15}" }
+        CommandInfo { id: "feature.revolve", category: "Solid", summary: "Revolve a closed 2D sketch around the Z axis", params: "{\"sketch_index\":0,\"angle_deg\":360,\"segments\":32}" }
+        CommandInfo { id: "feature.boolean", category: "Modify", summary: "CSG Boolean (union|subtract|intersect) on two feature IDs", params: "{\"op\":\"subtract\",\"target_id\":1,\"tool_id\":2}" }
+        CommandInfo { id: "feature.transform", category: "Modify", summary: "Translate, rotate (deg), and scale a solid feature", params: "{\"target_id\":1,\"tx\":0,\"ty\":0,\"tz\":10,\"rx\":0,\"ry\":0,\"rz\":0,\"sx\":1,\"sy\":1,\"sz\":1}" }
+        CommandInfo { id: "feature.mirror", category: "Modify", summary: "Mirror a solid across an X, Y, or Z plane", params: "{\"target_id\":1,\"axis\":\"x\",\"offset\":0}" }
+        CommandInfo { id: "feature.linear_pattern", category: "Modify", summary: "Repeat a solid linearly", params: "{\"target_id\":1,\"count\":3,\"dx\":20,\"dy\":0,\"dz\":0}" }
+        CommandInfo { id: "feature.circular_pattern", category: "Modify", summary: "Repeat a solid around the Z axis", params: "{\"target_id\":1,\"count\":6,\"angle_deg\":360}" }
+        CommandInfo { id: "feature.shell", category: "Modify", summary: "Create a thin-walled hollow shell", params: "{\"target_id\":1,\"thickness\":2.0}" }
+        CommandInfo { id: "feature.suppress", category: "Tree", summary: "Toggle suppression on a feature by ID", params: "{\"id\":1}" }
+        CommandInfo { id: "feature.delete", category: "Tree", summary: "Delete a feature from the tree by ID", params: "{\"id\":1}" }
+        CommandInfo { id: "sketch.rect", category: "Sketch", summary: "Create a constrained 2D rectangle sketch", params: "{\"name\":\"Sketch\",\"w\":40,\"h\":25,\"x\":-20,\"y\":-12.5}" }
+        CommandInfo { id: "sketch.circle", category: "Sketch", summary: "Create a 2D circle sketch", params: "{\"name\":\"CircleSketch\",\"cx\":0,\"cy\":0,\"radius\":15}" }
+        CommandInfo { id: "sketch.polygon", category: "Sketch", summary: "Create a regular N-sided polygon sketch", params: "{\"name\":\"PolySketch\",\"cx\":0,\"cy\":0,\"radius\":18,\"sides\":6}" }
+        CommandInfo { id: "sketch.solve", category: "Sketch", summary: "Run the geometric constraint solver on a sketch", params: "{\"sketch_index\":0}" }
+        CommandInfo { id: "view.preset", category: "View", summary: "Switch camera preset (iso|front|back|top|bottom|left|right)", params: "{\"preset\":\"iso\"}" }
+        CommandInfo { id: "view.orbit", category: "View", summary: "Orbit camera by delta yaw and pitch degrees", params: "{\"dyaw\":15,\"dpitch\":10}" }
+        CommandInfo { id: "view.zoom", category: "View", summary: "Zoom camera by multiplicative factor", params: "{\"factor\":0.8}" }
+        CommandInfo { id: "view.fit", category: "View", summary: "Frame camera to fit current solid extents", params: "{}" }
+        CommandInfo { id: "view.mode", category: "View", summary: "Set viewport shading mode (shaded|edges|wireframe|xray|gooch)", params: "{\"mode\":\"edges\"}" }
+    ]
+}
+
+priv fn j_f64(json: str, field: str, fb: f64) -> f64 {
+    let text = if json.trim() == "" { "{}" } else { json.clone() }
+    let bytes = std.bytes.of_str(text)
+    let c = std.json.Cursor.new(bytes.view_of())
+    let f = c.field(field) catch { std.json.Bad { .. } => return fb }
+    f.as_f64() catch { std.json.Bad { .. } => fb }
+}
+
+priv fn j_u64(json: str, field: str, fb: u64) -> u64 {
+    let text = if json.trim() == "" { "{}" } else { json.clone() }
+    let bytes = std.bytes.of_str(text)
+    let c = std.json.Cursor.new(bytes.view_of())
+    let f = c.field(field) catch { std.json.Bad { .. } => return fb }
+    f.as_u64() catch { std.json.Bad { .. } => fb }
+}
+
+priv fn j_bool(json: str, field: str, fb: bool) -> bool {
+    let text = if json.trim() == "" { "{}" } else { json.clone() }
+    let bytes = std.bytes.of_str(text)
+    let c = std.json.Cursor.new(bytes.view_of())
+    let f = c.field(field) catch { std.json.Bad { .. } => return fb }
+    f.as_bool() catch { std.json.Bad { .. } => fb }
+}
+
+priv fn j_str(json: str, field: str, fb: str) -> str {
+    let text = if json.trim() == "" { "{}" } else { json.clone() }
+    let bytes = std.bytes.of_str(text)
+    let c = std.json.Cursor.new(bytes.view_of())
+    let f = c.field(field) catch { std.json.Bad { .. } => return fb.clone() }
+    f.as_str() catch { std.json.Bad { .. } => fb.clone() }
+}
+
+priv fn parse_preset(name: str) -> cad_render.ViewPreset {
+    let low = std.text.ascii_lower_str(name.trim())
+    match low {
+        "front" => .Front
+        "back" => .Back
+        "top" => .Top
+        "bottom" => .Bottom
+        "left" => .Left
+        "right" => .Right
+        _ => .Iso
+    }
+}
+
+priv fn parse_mode(name: str) -> cad_render.DisplayMode {
+    let low = std.text.ascii_lower_str(name.trim())
+    match low {
+        "shaded" => .Shaded
+        "wireframe" | "wire" => .Wireframe
+        "xray" | "x-ray" => .XRay
+        "gooch" => .Gooch
+        _ => .ShadedEdges
+    }
+}
+
+/// Execute a registered command with a JSON parameter object string.
+pub fn execute_json(mut s: CadSession, cmd: str, params_json: str) -> CommandReply {
+    let id = std.text.ascii_lower_str(cmd.trim())
+    match id {
+        "doc.new" => {
+            s.checkpoint()
+            let name = j_str(params_json, "name", "Untitled Part")
+            s.doc = cad_kernel.CadDocument.new(name)
+            s.selected_feature = .None
+            s.refresh()
+            s.camera = cad_render.Camera.iso()
+            s.note("New document '$name'")
+            CommandReply { ok: true, message: "Created '$name'" }
+        }
+        "doc.sample" => {
+            s.checkpoint()
+            let which = std.text.ascii_lower_str(j_str(params_json, "sample", "bracket"))
+            s.doc = if which == "flange" {
+                cad_kernel.sample_flange()
+            } else if which == "sketch" || which == "lbracket" {
+                cad_kernel.sample_sketch_part()
+            } else {
+                cad_kernel.sample_bracket()
+            }
+            s.selected_feature = if s.doc.features.len() > 0 { .Some(s.doc.features[s.doc.features.len() - 1].id) } else { .None }
+            s.refresh()
+            s.fit_view()
+            s.note("Loaded sample '$which'")
+            CommandReply { ok: true, message: "Loaded sample '${s.doc.name}'" }
+        }
+        "doc.info" => {
+            let p = s.rebuild.props
+            let msg = "${s.doc.name}: ${s.doc.features.len()} features, ${s.doc.sketches.len()} sketches, ${p.tri_count} tris, vol=${cad_io.fmt_f64(p.volume)} ${s.doc.units}^3"
+            CommandReply { ok: true, message: msg, data_json: std.json.encode(p) }
+        }
+        "doc.measure" => {
+            let p = s.rebuild.props
+            let sz = p.bounds.size()
+            let msg = "Volume: ${cad_io.fmt_f64(p.volume)} mm^3 | Area: ${cad_io.fmt_f64(p.surface_area)} mm^2 | Size: ${cad_io.fmt_f64(sz.x)} x ${cad_io.fmt_f64(sz.y)} x ${cad_io.fmt_f64(sz.z)} mm"
+            CommandReply { ok: true, message: msg, data_json: std.json.encode(p) }
+        }
+        "doc.undo" => {
+            if s.undo() { CommandReply { ok: true, message: "Undone" } }
+            else { CommandReply { ok: false, message: "Nothing to undo" } }
+        }
+        "doc.redo" => {
+            if s.redo() { CommandReply { ok: true, message: "Redone" } }
+            else { CommandReply { ok: false, message: "Nothing to redo" } }
+        }
+        "feature.box" => {
+            s.checkpoint()
+            let w = j_f64(params_json, "w", 30.0)
+            let d = j_f64(params_json, "d", 20.0)
+            let h = j_f64(params_json, "h", 12.0)
+            let centered = j_bool(params_json, "centered", true)
+            let name = j_str(params_json, "name", "Box ${s.doc.next_id}")
+            let fid = s.doc.add_feature(name.clone(), .Box { w, d, h, centered }, next_color(s.doc.features.len()))
+            s.selected_feature = .Some(fid)
+            s.refresh()
+            s.note("Added $name (${cad_io.fmt_f64(w)}x${cad_io.fmt_f64(d)}x${cad_io.fmt_f64(h)})")
+            CommandReply { ok: true, message: "Added Box #$fid", feature_id: .Some(fid) }
+        }
+        "feature.cylinder" => {
+            s.checkpoint()
+            let radius = j_f64(params_json, "radius", 10.0)
+            let height = j_f64(params_json, "height", 24.0)
+            let segments = j_u64(params_json, "segments", 28)
+            let centered = j_bool(params_json, "centered", true)
+            let name = j_str(params_json, "name", "Cylinder ${s.doc.next_id}")
+            let fid = s.doc.add_feature(name.clone(), .Cylinder { radius, height, segments, centered }, next_color(s.doc.features.len()))
+            s.selected_feature = .Some(fid)
+            s.refresh()
+            s.note("Added $name (r=${cad_io.fmt_f64(radius)}, h=${cad_io.fmt_f64(height)})")
+            CommandReply { ok: true, message: "Added Cylinder #$fid", feature_id: .Some(fid) }
+        }
+        "feature.sphere" => {
+            s.checkpoint()
+            let radius = j_f64(params_json, "radius", 14.0)
+            let rings = j_u64(params_json, "rings", 16)
+            let segments = j_u64(params_json, "segments", 24)
+            let name = j_str(params_json, "name", "Sphere ${s.doc.next_id}")
+            let fid = s.doc.add_feature(name.clone(), .Sphere { radius, rings, segments }, next_color(s.doc.features.len()))
+            s.selected_feature = .Some(fid)
+            s.refresh()
+            s.note("Added $name (r=${cad_io.fmt_f64(radius)})")
+            CommandReply { ok: true, message: "Added Sphere #$fid", feature_id: .Some(fid) }
+        }
+        "feature.cone" => {
+            s.checkpoint()
+            let rb = j_f64(params_json, "radius_bottom", 12.0)
+            let rt = j_f64(params_json, "radius_top", 0.0)
+            let height = j_f64(params_json, "height", 24.0)
+            let segments = j_u64(params_json, "segments", 24)
+            let centered = j_bool(params_json, "centered", true)
+            let name = j_str(params_json, "name", "Cone ${s.doc.next_id}")
+            let fid = s.doc.add_feature(name.clone(), .Cone { radius_bottom: rb, radius_top: rt, height, segments, centered }, next_color(s.doc.features.len()))
+            s.selected_feature = .Some(fid)
+            s.refresh()
+            s.note("Added $name")
+            CommandReply { ok: true, message: "Added Cone #$fid", feature_id: .Some(fid) }
+        }
+        "feature.torus" => {
+            s.checkpoint()
+            let maj = j_f64(params_json, "major_radius", 18.0)
+            let min = j_f64(params_json, "minor_radius", 5.0)
+            let maj_s = j_u64(params_json, "major_segs", 28)
+            let min_s = j_u64(params_json, "minor_segs", 16)
+            let name = j_str(params_json, "name", "Torus ${s.doc.next_id}")
+            let fid = s.doc.add_feature(name.clone(), .Torus { major_radius: maj, minor_radius: min, major_segs: maj_s, minor_segs: min_s }, next_color(s.doc.features.len()))
+            s.selected_feature = .Some(fid)
+            s.refresh()
+            s.note("Added $name")
+            CommandReply { ok: true, message: "Added Torus #$fid", feature_id: .Some(fid) }
+        }
+        "feature.chamfer_box" => {
+            s.checkpoint()
+            let w = j_f64(params_json, "w", 40.0)
+            let d = j_f64(params_json, "d", 30.0)
+            let h = j_f64(params_json, "h", 14.0)
+            let bevel = j_f64(params_json, "bevel", 2.5)
+            let centered = j_bool(params_json, "centered", true)
+            let name = j_str(params_json, "name", "ChamferBox ${s.doc.next_id}")
+            let fid = s.doc.add_feature(name.clone(), .ChamferBox { w, d, h, bevel, centered }, next_color(s.doc.features.len()))
+            s.selected_feature = .Some(fid)
+            s.refresh()
+            s.note("Added $name")
+            CommandReply { ok: true, message: "Added ChamferBox #$fid", feature_id: .Some(fid) }
+        }
+        "feature.extrude" => {
+            let sk_idx = j_u64(params_json, "sketch_index", 0)
+            let depth = j_f64(params_json, "depth", 15.0)
+            if sk_idx >= s.doc.sketches.len() {
+                return CommandReply { ok: false, message: "Sketch index $sk_idx not found (create a sketch first)" }
+            }
+            s.checkpoint()
+            let name = j_str(params_json, "name", "Extrude ${s.doc.next_id}")
+            let fid = s.doc.add_feature(name.clone(), .SketchExtrude { sketch_index: sk_idx, depth }, next_color(s.doc.features.len()))
+            s.selected_feature = .Some(fid)
+            s.refresh()
+            s.note("Extruded sketch #$sk_idx by ${cad_io.fmt_f64(depth)}")
+            CommandReply { ok: true, message: "Added Extrude #$fid", feature_id: .Some(fid) }
+        }
+        "feature.revolve" => {
+            let sk_idx = j_u64(params_json, "sketch_index", 0)
+            let angle = j_f64(params_json, "angle_deg", 360.0)
+            let segs = j_u64(params_json, "segments", 32)
+            if sk_idx >= s.doc.sketches.len() {
+                return CommandReply { ok: false, message: "Sketch index $sk_idx not found" }
+            }
+            s.checkpoint()
+            let name = j_str(params_json, "name", "Revolve ${s.doc.next_id}")
+            let fid = s.doc.add_feature(name.clone(), .SketchRevolve { sketch_index: sk_idx, angle_deg: angle, segments: segs }, next_color(s.doc.features.len()))
+            s.selected_feature = .Some(fid)
+            s.refresh()
+            s.note("Revolved sketch #$sk_idx by ${cad_io.fmt_f64(angle)} deg")
+            CommandReply { ok: true, message: "Added Revolve #$fid", feature_id: .Some(fid) }
+        }
+        "feature.boolean" => {
+            let op_s = std.text.ascii_lower_str(j_str(params_json, "op", "subtract"))
+            let op: cad_kernel.BoolOp = if op_s == "union" { .Union } else if op_s == "intersect" { .Intersect } else { .Subtract }
+            let target_id = j_u64(params_json, "target_id", 0)
+            let tool_id = j_u64(params_json, "tool_id", 0)
+            if target_id == 0 || tool_id == 0 {
+                return CommandReply { ok: false, message: "boolean requires target_id and tool_id" }
+            }
+            s.checkpoint()
+            let name = j_str(params_json, "name", "Boolean ${s.doc.next_id}")
+            let fid = s.doc.add_feature(name.clone(), .Boolean { op, target_id, tool_id }, next_color(s.doc.features.len()))
+            s.selected_feature = .Some(fid)
+            s.refresh()
+            s.note("Applied $op_s($target_id, $tool_id) -> #$fid")
+            CommandReply { ok: true, message: "Applied $op_s -> #$fid", feature_id: .Some(fid) }
+        }
+        "feature.transform" => {
+            let target_id = j_u64(params_json, "target_id", 0)
+            if target_id == 0 { return CommandReply { ok: false, message: "transform requires target_id" } }
+            s.checkpoint()
+            let tx = j_f64(params_json, "tx", 0.0)
+            let ty = j_f64(params_json, "ty", 0.0)
+            let tz = j_f64(params_json, "tz", 0.0)
+            let rx = j_f64(params_json, "rx", 0.0)
+            let ry = j_f64(params_json, "ry", 0.0)
+            let rz = j_f64(params_json, "rz", 0.0)
+            let sx = j_f64(params_json, "sx", 1.0)
+            let sy = j_f64(params_json, "sy", 1.0)
+            let sz = j_f64(params_json, "sz", 1.0)
+            let name = j_str(params_json, "name", "Transform ${s.doc.next_id}")
+            let fid = s.doc.add_feature(name, .Transform { target_id, tx, ty, tz, rx, ry, rz, sx, sy, sz }, next_color(s.doc.features.len()))
+            s.selected_feature = .Some(fid)
+            s.refresh()
+            s.note("Transformed #$target_id -> #$fid")
+            CommandReply { ok: true, message: "Added Transform #$fid", feature_id: .Some(fid) }
+        }
+        "feature.mirror" => {
+            let target_id = j_u64(params_json, "target_id", 0)
+            if target_id == 0 { return CommandReply { ok: false, message: "mirror requires target_id" } }
+            let ax = std.text.ascii_lower_str(j_str(params_json, "axis", "x"))
+            let axis: cad_kernel.MirrorAxis = if ax == "y" { .Y } else if ax == "z" { .Z } else { .X }
+            let offset = j_f64(params_json, "offset", 0.0)
+            s.checkpoint()
+            let name = j_str(params_json, "name", "Mirror ${s.doc.next_id}")
+            let fid = s.doc.add_feature(name, .Mirror { target_id, axis, offset }, next_color(s.doc.features.len()))
+            s.selected_feature = .Some(fid)
+            s.refresh()
+            s.note("Mirrored #$target_id across $ax -> #$fid")
+            CommandReply { ok: true, message: "Added Mirror #$fid", feature_id: .Some(fid) }
+        }
+        "feature.linear_pattern" => {
+            let target_id = j_u64(params_json, "target_id", 0)
+            if target_id == 0 { return CommandReply { ok: false, message: "linear_pattern requires target_id" } }
+            let count = j_u64(params_json, "count", 3)
+            let dx = j_f64(params_json, "dx", 20.0)
+            let dy = j_f64(params_json, "dy", 0.0)
+            let dz = j_f64(params_json, "dz", 0.0)
+            s.checkpoint()
+            let name = j_str(params_json, "name", "Pattern ${s.doc.next_id}")
+            let fid = s.doc.add_feature(name, .LinearPattern { target_id, count, dx, dy, dz }, next_color(s.doc.features.len()))
+            s.selected_feature = .Some(fid)
+            s.refresh()
+            s.note("Linear pattern x$count on #$target_id")
+            CommandReply { ok: true, message: "Added LinearPattern #$fid", feature_id: .Some(fid) }
+        }
+        "feature.circular_pattern" => {
+            let target_id = j_u64(params_json, "target_id", 0)
+            if target_id == 0 { return CommandReply { ok: false, message: "circular_pattern requires target_id" } }
+            let count = j_u64(params_json, "count", 6)
+            let angle = j_f64(params_json, "angle_deg", 360.0)
+            s.checkpoint()
+            let name = j_str(params_json, "name", "CircularPattern ${s.doc.next_id}")
+            let fid = s.doc.add_feature(name, .CircularPattern { target_id, count, angle_deg: angle }, next_color(s.doc.features.len()))
+            s.selected_feature = .Some(fid)
+            s.refresh()
+            s.note("Circular pattern x$count on #$target_id")
+            CommandReply { ok: true, message: "Added CircularPattern #$fid", feature_id: .Some(fid) }
+        }
+        "feature.shell" => {
+            let target_id = j_u64(params_json, "target_id", 0)
+            if target_id == 0 { return CommandReply { ok: false, message: "shell requires target_id" } }
+            let thickness = j_f64(params_json, "thickness", 2.0)
+            s.checkpoint()
+            let name = j_str(params_json, "name", "Shell ${s.doc.next_id}")
+            let fid = s.doc.add_feature(name, .Shell { target_id, thickness }, next_color(s.doc.features.len()))
+            s.selected_feature = .Some(fid)
+            s.refresh()
+            s.note("Shelled #$target_id (t=${cad_io.fmt_f64(thickness)})")
+            CommandReply { ok: true, message: "Added Shell #$fid", feature_id: .Some(fid) }
+        }
+        "feature.suppress" => {
+            let fid = j_u64(params_json, "id", 0)
+            s.checkpoint()
+            if s.doc.toggle_suppress(fid) {
+                s.refresh()
+                s.note("Toggled suppression on #$fid")
+                CommandReply { ok: true, message: "Toggled suppression on #$fid", feature_id: .Some(fid) }
+            } else {
+                CommandReply { ok: false, message: "Feature #$fid not found" }
+            }
+        }
+        "feature.delete" => {
+            let fid = j_u64(params_json, "id", 0)
+            s.checkpoint()
+            if s.doc.remove_feature(fid) {
+                if s.selected_feature == .Some(fid) { s.selected_feature = .None }
+                s.refresh()
+                s.note("Deleted feature #$fid")
+                CommandReply { ok: true, message: "Deleted #$fid" }
+            } else {
+                CommandReply { ok: false, message: "Feature #$fid not found" }
+            }
+        }
+        "sketch.rect" => {
+            s.checkpoint()
+            let name = j_str(params_json, "name", "Sketch ${s.doc.sketches.len() + 1}")
+            let w = j_f64(params_json, "w", 40.0)
+            let h = j_f64(params_json, "h", 25.0)
+            let x = j_f64(params_json, "x", -w * 0.5)
+            let y = j_f64(params_json, "y", -h * 0.5)
+            let sk = cad_sketch.Sketch.new(name, .XY, 0.0)
+            let _ = sk.add_rect(x, y, w, h)
+            let _ = sk.solve(200, 1.0e-7)
+            let idx = s.doc.add_sketch(move sk)
+            s.note("Added rect sketch #$idx (${cad_io.fmt_f64(w)}x${cad_io.fmt_f64(h)})")
+            CommandReply { ok: true, message: "Added sketch #$idx '$name'", feature_id: .Some(idx) }
+        }
+        "sketch.circle" => {
+            s.checkpoint()
+            let name = j_str(params_json, "name", "Circle ${s.doc.sketches.len() + 1}")
+            let cx = j_f64(params_json, "cx", 0.0)
+            let cy = j_f64(params_json, "cy", 0.0)
+            let r = j_f64(params_json, "radius", 15.0)
+            let sk = cad_sketch.Sketch.new(name, .XY, 0.0)
+            let _ = sk.add_circle(cx, cy, r)
+            let idx = s.doc.add_sketch(move sk)
+            s.note("Added circle sketch #$idx (r=${cad_io.fmt_f64(r)})")
+            CommandReply { ok: true, message: "Added circle sketch #$idx", feature_id: .Some(idx) }
+        }
+        "sketch.polygon" => {
+            s.checkpoint()
+            let name = j_str(params_json, "name", "Polygon ${s.doc.sketches.len() + 1}")
+            let cx = j_f64(params_json, "cx", 0.0)
+            let cy = j_f64(params_json, "cy", 0.0)
+            let r = j_f64(params_json, "radius", 18.0)
+            let sides = j_u64(params_json, "sides", 6)
+            let sk = cad_sketch.Sketch.new(name, .XY, 0.0)
+            let _ = sk.add_regular_polygon(cx, cy, r, sides)
+            let idx = s.doc.add_sketch(move sk)
+            s.note("Added $sides-gon sketch #$idx")
+            CommandReply { ok: true, message: "Added polygon sketch #$idx", feature_id: .Some(idx) }
+        }
+        "sketch.solve" => {
+            let idx = j_u64(params_json, "sketch_index", 0)
+            if idx >= s.doc.sketches.len() {
+                return CommandReply { ok: false, message: "Sketch index $idx not found" }
+            }
+            let rep = s.doc.sketches[idx].solve(300, 1.0e-7)
+            s.refresh()
+            CommandReply { ok: rep.converged, message: "Solved sketch #$idx in ${rep.iterations} iters (res=${cad_io.fmt_f64(rep.max_residual)})", data_json: std.json.encode(rep) }
+        }
+        "view.preset" => {
+            let p = parse_preset(j_str(params_json, "preset", "iso"))
+            s.camera = cad_render.Camera.from_preset(p, s.camera.distance, s.camera.target)
+            s.note("View preset applied")
+            CommandReply { ok: true, message: "Camera preset updated" }
+        }
+        "view.orbit" => {
+            s.camera.orbit(j_f64(params_json, "dyaw", 15.0), j_f64(params_json, "dpitch", 0.0))
+            CommandReply { ok: true, message: "Camera orbited" }
+        }
+        "view.zoom" => {
+            s.camera.zoom(j_f64(params_json, "factor", 0.85))
+            CommandReply { ok: true, message: "Camera zoomed" }
+        }
+        "view.fit" => {
+            s.fit_view()
+            s.note("Fit view to part extents")
+            CommandReply { ok: true, message: "Fitted view" }
+        }
+        "view.mode" => {
+            s.display_mode = parse_mode(j_str(params_json, "mode", "edges"))
+            s.note("Display mode updated")
+            CommandReply { ok: true, message: "Display mode updated" }
+        }
+        _ => CommandReply { ok: false, message: "Unknown command '$cmd'. Run 'commands' to list available commands." }
+    }
+}
+
+priv fn tokens_of(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in line.trim().replace("\t", " ").split(" ") {
+        let t = p.trim()
+        if t != "" { out.push(t) }
+    }
+    out
+}
+
+priv fn arg_f64(toks: Vec<str>, idx: u64, fb: f64) -> f64 {
+    if idx >= toks.len() { return fb }
+    std.num.parse_f64(toks[idx]) catch { std.Malformed => fb }
+}
+
+priv fn arg_u64(toks: Vec<str>, idx: u64, fb: u64) -> u64 {
+    if idx >= toks.len() { return fb }
+    std.num.parse_u64(toks[idx]) catch { std.Malformed | std.Overflow => fb }
+}
+
+/// Execute either a `<command> <json>` call or a concise CADCraft-style command line (e.g. `box 40 30 10`).
+pub fn execute_line(mut s: CadSession, raw_line: str) -> CommandReply {
+    let line = raw_line.trim()
+    if line == "" || line.starts_with("#") || line.starts_with("//") {
+        return CommandReply { ok: true, message: "" }
+    }
+    // Check if the line has an embedded JSON object after the command name.
+    if (try line.find("{")) is .Ok(brace) {
+        let cmd = line[0..brace].trim()
+        let json = line[brace..line.len()].trim()
+        return execute_json(mut s, cmd, json)
+    }
+    let toks = tokens_of(line)
+    let verb = std.text.ascii_lower_str(toks[0])
+    match verb {
+        "new" => {
+            let name = if toks.len() > 1 { toks[1] } else { "Untitled Part" }
+            execute_json(mut s, "doc.new", "{\"name\":\"$name\"}")
+        }
+        "sample" => {
+            let which = if toks.len() > 1 { toks[1] } else { "bracket" }
+            execute_json(mut s, "doc.sample", "{\"sample\":\"$which\"}")
+        }
+        "info" => execute_json(mut s, "doc.info", "{}")
+        "measure" => execute_json(mut s, "doc.measure", "{}")
+        "undo" => execute_json(mut s, "doc.undo", "{}")
+        "redo" => execute_json(mut s, "doc.redo", "{}")
+        "fit" => execute_json(mut s, "view.fit", "{}")
+        "box" => {
+            let w = arg_f64(toks, 1, 30.0)
+            let d = arg_f64(toks, 2, w)
+            let h = arg_f64(toks, 3, d)
+            execute_json(mut s, "feature.box", "{\"w\":${cad_io.fmt_f64(w)},\"d\":${cad_io.fmt_f64(d)},\"h\":${cad_io.fmt_f64(h)}}")
+        }
+        "chamferbox" | "cbox" => {
+            let w = arg_f64(toks, 1, 40.0)
+            let d = arg_f64(toks, 2, 30.0)
+            let h = arg_f64(toks, 3, 14.0)
+            let b = arg_f64(toks, 4, 2.5)
+            execute_json(mut s, "feature.chamfer_box", "{\"w\":${cad_io.fmt_f64(w)},\"d\":${cad_io.fmt_f64(d)},\"h\":${cad_io.fmt_f64(h)},\"bevel\":${cad_io.fmt_f64(b)}}")
+        }
+        "cylinder" | "cyl" => {
+            let r = arg_f64(toks, 1, 10.0)
+            let h = arg_f64(toks, 2, 24.0)
+            execute_json(mut s, "feature.cylinder", "{\"radius\":${cad_io.fmt_f64(r)},\"height\":${cad_io.fmt_f64(h)}}")
+        }
+        "sphere" => {
+            let r = arg_f64(toks, 1, 14.0)
+            execute_json(mut s, "feature.sphere", "{\"radius\":${cad_io.fmt_f64(r)}}")
+        }
+        "cone" => {
+            let rb = arg_f64(toks, 1, 12.0)
+            let rt = arg_f64(toks, 2, 0.0)
+            let h = arg_f64(toks, 3, 24.0)
+            execute_json(mut s, "feature.cone", "{\"radius_bottom\":${cad_io.fmt_f64(rb)},\"radius_top\":${cad_io.fmt_f64(rt)},\"height\":${cad_io.fmt_f64(h)}}")
+        }
+        "torus" => {
+            let maj = arg_f64(toks, 1, 18.0)
+            let min = arg_f64(toks, 2, 5.0)
+            execute_json(mut s, "feature.torus", "{\"major_radius\":${cad_io.fmt_f64(maj)},\"minor_radius\":${cad_io.fmt_f64(min)}}")
+        }
+        "subtract" | "diff" | "cut" => {
+            let a = arg_u64(toks, 1, 1)
+            let b = arg_u64(toks, 2, 2)
+            execute_json(mut s, "feature.boolean", "{\"op\":\"subtract\",\"target_id\":$a,\"tool_id\":$b}")
+        }
+        "union" | "fuse" => {
+            let a = arg_u64(toks, 1, 1)
+            let b = arg_u64(toks, 2, 2)
+            execute_json(mut s, "feature.boolean", "{\"op\":\"union\",\"target_id\":$a,\"tool_id\":$b}")
+        }
+        "intersect" => {
+            let a = arg_u64(toks, 1, 1)
+            let b = arg_u64(toks, 2, 2)
+            execute_json(mut s, "feature.boolean", "{\"op\":\"intersect\",\"target_id\":$a,\"tool_id\":$b}")
+        }
+        "move" | "translate" => {
+            let id = arg_u64(toks, 1, 1)
+            let tx = arg_f64(toks, 2, 0.0)
+            let ty = arg_f64(toks, 3, 0.0)
+            let tz = arg_f64(toks, 4, 0.0)
+            execute_json(mut s, "feature.transform", "{\"target_id\":$id,\"tx\":${cad_io.fmt_f64(tx)},\"ty\":${cad_io.fmt_f64(ty)},\"tz\":${cad_io.fmt_f64(tz)}}")
+        }
+        "mirror" => {
+            let id = arg_u64(toks, 1, 1)
+            let ax = if toks.len() > 2 { toks[2] } else { "x" }
+            let off = arg_f64(toks, 3, 0.0)
+            execute_json(mut s, "feature.mirror", "{\"target_id\":$id,\"axis\":\"$ax\",\"offset\":${cad_io.fmt_f64(off)}}")
+        }
+        "pattern" => {
+            let id = arg_u64(toks, 1, 1)
+            let cnt = arg_u64(toks, 2, 3)
+            let dx = arg_f64(toks, 3, 20.0)
+            let dy = arg_f64(toks, 4, 0.0)
+            let dz = arg_f64(toks, 5, 0.0)
+            execute_json(mut s, "feature.linear_pattern", "{\"target_id\":$id,\"count\":$cnt,\"dx\":${cad_io.fmt_f64(dx)},\"dy\":${cad_io.fmt_f64(dy)},\"dz\":${cad_io.fmt_f64(dz)}}")
+        }
+        "cpattern" => {
+            let id = arg_u64(toks, 1, 1)
+            let cnt = arg_u64(toks, 2, 6)
+            let ang = arg_f64(toks, 3, 360.0)
+            execute_json(mut s, "feature.circular_pattern", "{\"target_id\":$id,\"count\":$cnt,\"angle_deg\":${cad_io.fmt_f64(ang)}}")
+        }
+        "rect" => {
+            let w = arg_f64(toks, 1, 40.0)
+            let h = arg_f64(toks, 2, 25.0)
+            execute_json(mut s, "sketch.rect", "{\"w\":${cad_io.fmt_f64(w)},\"h\":${cad_io.fmt_f64(h)}}")
+        }
+        "circle" => {
+            let r = arg_f64(toks, 1, 15.0)
+            execute_json(mut s, "sketch.circle", "{\"radius\":${cad_io.fmt_f64(r)}}")
+        }
+        "polygon" => {
+            let sides = arg_u64(toks, 1, 6)
+            let r = arg_f64(toks, 2, 18.0)
+            execute_json(mut s, "sketch.polygon", "{\"sides\":$sides,\"radius\":${cad_io.fmt_f64(r)}}")
+        }
+        "extrude" => {
+            let idx = arg_u64(toks, 1, 0)
+            let depth = arg_f64(toks, 2, 15.0)
+            execute_json(mut s, "feature.extrude", "{\"sketch_index\":$idx,\"depth\":${cad_io.fmt_f64(depth)}}")
+        }
+        "revolve" => {
+            let idx = arg_u64(toks, 1, 0)
+            let ang = arg_f64(toks, 2, 360.0)
+            execute_json(mut s, "feature.revolve", "{\"sketch_index\":$idx,\"angle_deg\":${cad_io.fmt_f64(ang)}}")
+        }
+        "view" => {
+            let p = if toks.len() > 1 { toks[1] } else { "iso" }
+            execute_json(mut s, "view.preset", "{\"preset\":\"$p\"}")
+        }
+        "mode" => {
+            let m = if toks.len() > 1 { toks[1] } else { "edges" }
+            execute_json(mut s, "view.mode", "{\"mode\":\"$m\"}")
+        }
+        "delete" | "del" => {
+            let id = arg_u64(toks, 1, 0)
+            execute_json(mut s, "feature.delete", "{\"id\":$id}")
+        }
+        "suppress" => {
+            let id = arg_u64(toks, 1, 0)
+            execute_json(mut s, "feature.suppress", "{\"id\":$id}")
+        }
+        _ => execute_json(mut s, toks[0], "{}")
+    }
+}
+
+/// Run a multi-line script of CAD commands and return all replies.
+pub fn run_script(mut s: CadSession, script: str) -> Vec<CommandReply> {
+    let out: Vec<CommandReply> = []
+    for line in script.lines() {
+        let t = line.trim()
+        if t == "" || t.starts_with("#") || t.starts_with("//") { continue }
+        out.push(execute_line(mut s, t))
+    }
+    out
+}

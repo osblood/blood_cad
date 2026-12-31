@@ -1,0 +1,66 @@
+/// Wavefront OBJ mesh reader and writer.
+namespace cad_io
+
+/// Export a `TriMesh` to Wavefront OBJ format with face normals.
+pub fn write_obj(mesh: cad_math.TriMesh, object_name: str) -> str {
+    let name = if object_name.trim() == "" { "blood_cad_part" } else { object_name.trim().replace(" ", "_") }
+    let out = "# Exported by Blood CAD (hcad)\no $name\n"
+    for v in mesh.verts {
+        out.push("v ${fmt_f64(v.x)} ${fmt_f64(v.y)} ${fmt_f64(v.z)}\n")
+    }
+    for i in 0..mesh.tris.len() {
+        let t = mesh.tri_at(i)
+        out.push("vn ${fmt_f64(t.normal.x)} ${fmt_f64(t.normal.y)} ${fmt_f64(t.normal.z)}\n")
+    }
+    for i in 0..mesh.tris.len() {
+        let t = mesh.tris[i]
+        let a = t.a + 1
+        let b = t.b + 1
+        let c = t.c + 1
+        let n = i + 1
+        out.push("f $a//$n $b//$n $c//$n\n")
+    }
+    out
+}
+
+priv fn parse_obj_idx(token: str, vert_count: u64) -> u64 fails { IoErr } {
+    let head = token.split("/")[0]
+    let raw = std.num.parse_i64(head) catch { _ => fail IoErr { why: "Invalid OBJ face index: $token" } }
+    if raw > 0 {
+        let idx = (raw - 1).to_u64()
+        if idx >= vert_count { fail IoErr { why: "OBJ vertex index out of range: $raw" } }
+        idx
+    } else if raw < 0 {
+        let abs_v = (-raw).to_u64()
+        if abs_v > vert_count { fail IoErr { why: "Negative OBJ vertex index out of range: $raw" } }
+        vert_count - abs_v
+    } else {
+        fail IoErr { why: "OBJ vertex index cannot be 0" }
+    }
+}
+
+/// Import a Wavefront OBJ text file into a `TriMesh` (triangulating N-gons as fans).
+pub fn read_obj(text: str) -> cad_math.TriMesh fails { IoErr } {
+    let m = cad_math.TriMesh.new()
+    for line in text.lines() {
+        let t = line.trim()
+        if t == "" || t.starts_with("#") { continue }
+        let parts = split_ws(t)
+        if parts.is_empty() { continue }
+        if parts[0] == "v" && parts.len() >= 4 {
+            let x = std.num.parse_f64(parts[1]) catch { _ => fail IoErr { why: "Invalid OBJ v.x: ${parts[1]}" } }
+            let y = std.num.parse_f64(parts[2]) catch { _ => fail IoErr { why: "Invalid OBJ v.y: ${parts[2]}" } }
+            let z = std.num.parse_f64(parts[3]) catch { _ => fail IoErr { why: "Invalid OBJ v.z: ${parts[3]}" } }
+            let _ = m.add_vert(cad_math.Vec3.new(x, y, z))
+        } else if parts[0] == "f" && parts.len() >= 4 {
+            let idxs: Vec<u64> = []
+            for k in 1..parts.len() {
+                idxs.push(parse_obj_idx(parts[k], m.verts.len())?)
+            }
+            for k in 1..(idxs.len() - 1) {
+                m.add_tri(idxs[0], idxs[k], idxs[k + 1])
+            }
+        }
+    }
+    m
+}

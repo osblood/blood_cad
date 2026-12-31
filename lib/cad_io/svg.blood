@@ -1,0 +1,36 @@
+/// 2D orthographic & isometric SVG technical drawing exporter.
+namespace cad_io
+
+/// Export a projected 3D CAD document view (with optional 2D sketch overlay) as crisp vector SVG.
+pub fn write_svg_view(
+    bodies: Vec<cad_kernel.PartBody>,
+    sketches: Vec<cad_sketch.Sketch>,
+    cam: cad_render.Camera,
+    width: f64,
+    height: f64,
+    title: str,
+) -> str {
+    let scene = cad_render.project_scene_for_canvas(bodies, sketches, cam, .ShadedEdges, .Light, width, height)
+    let w_s = fmt_f64(width)
+    let h_s = fmt_f64(height)
+    let out = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $w_s $h_s\" width=\"$w_s\" height=\"$h_s\">\n"
+    out.push("  <title>$title</title>\n")
+    out.push("  <rect width=\"100%\" height=\"100%\" fill=\"#f8fafc\"/>\n")
+    out.push("  <g id=\"grid\" stroke=\"#cbd5e1\" stroke-width=\"0.75\" opacity=\"0.7\">\n")
+    for l in scene.grid {
+        out.push("    <line x1=\"${fmt_f64(l.x0.to_f64())}\" y1=\"${fmt_f64(l.y0.to_f64())}\" x2=\"${fmt_f64(l.x1.to_f64())}\" y2=\"${fmt_f64(l.y1.to_f64())}\"/>\n")
+    }
+    out.push("  </g>\n  <g id=\"solids\">\n")
+    for t in scene.tris {
+        let p0 = "${fmt_f64(t.x0.to_f64())},${fmt_f64(t.y0.to_f64())}"
+        let p1 = "${fmt_f64(t.x1.to_f64())},${fmt_f64(t.y1.to_f64())}"
+        let p2 = "${fmt_f64(t.x2.to_f64())},${fmt_f64(t.y2.to_f64())}"
+        out.push("    <polygon points=\"$p0 $p1 $p2\" fill=\"rgb(${t.r},${t.g},${t.b})\" stroke=\"#334155\" stroke-width=\"0.4\"/>\n")
+    }
+    out.push("  </g>\n  <g id=\"sketches\" stroke=\"#d97706\" stroke-width=\"1.8\" fill=\"none\">\n")
+    for l in scene.sketch_lines {
+        out.push("    <line x1=\"${fmt_f64(l.x0.to_f64())}\" y1=\"${fmt_f64(l.y0.to_f64())}\" x2=\"${fmt_f64(l.x1.to_f64())}\" y2=\"${fmt_f64(l.y1.to_f64())}\"/>\n")
+    }
+    out.push("  </g>\n</svg>\n")
+    out
+}

@@ -1,0 +1,7 @@
+/// 2D parametric sketch entities and iterative geometric constraint solver.
+Package {
+    name: "cad_sketch"
+    deps: [
+        Dep { name: "cad_math", source: .Path { path: "../cad_math" } }
+    ]
+}

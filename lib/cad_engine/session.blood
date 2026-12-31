@@ -1,0 +1,102 @@
+/// Unified CAD editing session managing document state, undo/redo history, viewport camera, and rebuild cache.
+namespace cad_engine
+
+/// Interactive or headless CAD editing session shared by the desktop UI, CLI, and agents.
+pub struct CadSession {
+    pub doc: cad_kernel.CadDocument
+    pub history: cad_kernel.DocHistory
+    pub camera: cad_render.Camera
+    pub display_mode: cad_render.DisplayMode = .ShadedEdges
+    pub selected_feature: Option<u64> = .None
+    pub rebuild: cad_kernel.RebuildResult
+    pub log: Vec<str> = []
+}
+
+/// Create a new empty CAD session.
+pub fn CadSession.new(name: str) -> CadSession {
+    let doc = cad_kernel.CadDocument.new(name)
+    let rebuild = doc.rebuild()
+    CadSession {
+        doc
+        history: cad_kernel.DocHistory.new()
+        camera: cad_render.Camera.iso()
+        display_mode: .ShadedEdges
+        selected_feature: .None
+        rebuild
+        log: ["Created new part"]
+    }
+}
+
+/// Create a CAD session initialized from an existing document and framed to fit its bounds.
+pub fn CadSession.from_doc(move doc: cad_kernel.CadDocument) -> CadSession {
+    let rebuild = doc.rebuild()
+    let cam = cad_render.Camera.iso()
+    cam.fit_bounds(rebuild.props.bounds)
+    let sel: Option<u64> = if doc.features.len() > 0 { .Some(doc.features[doc.features.len() - 1].id) } else { .None }
+    let title = doc.name.clone()
+    CadSession {
+        doc
+        history: cad_kernel.DocHistory.new()
+        camera: cam
+        display_mode: .ShadedEdges
+        selected_feature: sel
+        rebuild
+        log: ["Loaded '$title'"]
+    }
+}
+
+/// Re-evaluate the parametric feature tree and update the cached `rebuild` result.
+pub fn CadSession.refresh(mut s: CadSession) {
+    s.rebuild = s.doc.rebuild()
+}
+
+/// Record an undo checkpoint before mutating the document.
+pub fn CadSession.checkpoint(mut s: CadSession) {
+    s.history.push(s.doc.clone())
+}
+
+/// Append a message to the session command log (capped at 40 entries).
+pub fn CadSession.note(mut s: CadSession, msg: str) {
+    s.log.push(msg.clone())
+    if s.log.len() > 40 {
+        s.log = s.log.slice(s.log.len() - 40, s.log.len())
+    }
+}
+
+/// Fit the viewport camera to the current part bounds.
+pub fn CadSession.fit_view(mut s: CadSession) {
+    s.camera.fit_bounds(s.rebuild.props.bounds)
+}
+
+/// Undo the last document mutation.
+pub fn CadSession.undo(mut s: CadSession) -> bool {
+    if s.history.undo(s.doc.clone()) is .Some(prev) {
+        s.doc = move prev
+        s.refresh()
+        s.note("Undo")
+        return true
+    }
+    false
+}
+
+/// Redo a previously undone document mutation.
+pub fn CadSession.redo(mut s: CadSession) -> bool {
+    if s.history.redo(s.doc.clone()) is .Some(next) {
+        s.doc = move next
+        s.refresh()
+        s.note("Redo")
+        return true
+    }
+    false
+}
+
+/// Pick the next distinct pastel solid color based on current feature count.
+pub fn next_color(count: u64) -> cad_kernel.Rgb {
+    let idx = count % 6
+    if idx == 0 { cad_kernel.Rgb.new(88, 156, 214) }
+    else if idx == 1 { cad_kernel.Rgb.new(72, 182, 152) }
+    else if idx == 2 { cad_kernel.Rgb.new(230, 162, 76) }
+    else if idx == 3 { cad_kernel.Rgb.new(168, 128, 224) }
+    else if idx == 4 { cad_kernel.Rgb.new(224, 108, 128) }
+    else { cad_kernel.Rgb.new(112, 192, 228) }
+}

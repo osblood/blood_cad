@@ -1,0 +1,10 @@
+/// CAD file format codecs: binary & ASCII STL, Wavefront OBJ, 2D DXF, ISO 10303-21 STEP, orthographic SVG, and native .bcad projects.
+Package {
+    name: "cad_io"
+    deps: [
+        Dep { name: "cad_math", source: .Path { path: "../cad_math" } }
+        Dep { name: "cad_sketch", source: .Path { path: "../cad_sketch" } }
+        Dep { name: "cad_kernel", source: .Path { path: "../cad_kernel" } }
+        Dep { name: "cad_render", source: .Path { path: "../cad_render" } }
+    ]
+}

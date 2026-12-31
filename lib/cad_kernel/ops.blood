@@ -1,0 +1,150 @@
+/// Solid modeling modifiers: rigid transform, mirror, linear & circular patterns, beveled chamfer box, and shell offset.
+namespace cad_kernel
+
+/// Principal reflection plane for `mirror_mesh`.
+@derive(Copy, Eq, std.Json)
+pub enum MirrorAxis {
+    X
+    Y
+    Z
+}
+
+/// Apply translation, XYZ Euler rotation (degrees), and scale to a mesh.
+pub fn transform_mesh(
+    m: cad_math.TriMesh,
+    tx: f64, ty: f64, tz: f64,
+    rx_deg: f64, ry_deg: f64, rz_deg: f64,
+    sx: f64, sy: f64, sz: f64,
+) -> cad_math.TriMesh {
+    let t = cad_math.Mat4.translate(tx, ty, tz)
+    let r = cad_math.Mat4.rotate_z(cad_math.deg_to_rad(rz_deg))
+        .mul(cad_math.Mat4.rotate_y(cad_math.deg_to_rad(ry_deg)))
+        .mul(cad_math.Mat4.rotate_x(cad_math.deg_to_rad(rx_deg)))
+    let s = cad_math.Mat4.scale(sx, sy, sz)
+    let xform = t.mul(r).mul(s)
+    let out = m.transform(xform)
+    if sx * sy * sz < 0.0 { out.flip_normals() } else { out }
+}
+
+/// Mirror a mesh across the plane perpendicular to `axis` at coordinate `offset`, preserving outward winding.
+pub fn mirror_mesh(m: cad_math.TriMesh, axis: MirrorAxis, offset: f64) -> cad_math.TriMesh {
+    let out = cad_math.TriMesh.new()
+    for v in m.verts {
+        let p = match axis {
+            .X => cad_math.Vec3.new(2.0 * offset - v.x, v.y, v.z)
+            .Y => cad_math.Vec3.new(v.x, 2.0 * offset - v.y, v.z)
+            .Z => cad_math.Vec3.new(v.x, v.y, 2.0 * offset - v.z)
+        }
+        out.verts.push(p)
+    }
+    for t in m.tris { out.tris.push(cad_math.TriIdx { a: t.a, b: t.c, c: t.b }) }
+    out
+}
+
+/// Repeat a mesh `count` times with step `(dx, dy, dz)`.
+pub fn linear_pattern(m: cad_math.TriMesh, count: u64, dx: f64, dy: f64, dz: f64) -> cad_math.TriMesh {
+    let n = std.num.max(count, 1)
+    let out = cad_math.TriMesh.new()
+    for i in 0..n {
+        let f = i.to_f64()
+        let copy = m.transform(cad_math.Mat4.translate(dx * f, dy * f, dz * f))
+        out.append(copy)
+    }
+    out
+}
+
+/// Repeat a mesh `count` times rotated around the Z axis over `total_angle_deg`.
+pub fn circular_pattern(m: cad_math.TriMesh, count: u64, total_angle_deg: f64) -> cad_math.TriMesh {
+    let n = std.num.max(count, 1)
+    let out = cad_math.TriMesh.new()
+    let step_deg = if std.f64.abs(total_angle_deg) >= 359.999 { 360.0 / n.to_f64() } else if n > 1 { total_angle_deg / (n - 1).to_f64() } else { 0.0 }
+    for i in 0..n {
+        let rad = cad_math.deg_to_rad(step_deg * i.to_f64())
+        let copy = m.transform(cad_math.Mat4.rotate_z(rad))
+        out.append(copy)
+    }
+    out
+}
+
+priv fn chamfer_oct_ring(ox: f64, oy: f64, rx: f64, ry: f64, cb: f64, z: f64) -> Vec<cad_math.Vec3> {
+    let c = std.f64.min(cb, std.f64.min(rx, ry) * 0.9)
+    [
+        cad_math.Vec3.new(ox - rx + c, oy - ry, z)
+        cad_math.Vec3.new(ox + rx - c, oy - ry, z)
+        cad_math.Vec3.new(ox + rx,     oy - ry + c, z)
+        cad_math.Vec3.new(ox + rx,     oy + ry - c, z)
+        cad_math.Vec3.new(ox + rx - c, oy + ry, z)
+        cad_math.Vec3.new(ox - rx + c, oy + ry, z)
+        cad_math.Vec3.new(ox - rx,     oy + ry - c, z)
+        cad_math.Vec3.new(ox - rx,     oy - ry + c, z)
+    ]
+}
+
+priv fn add_ring_verts(mut m: cad_math.TriMesh, pts: Vec<cad_math.Vec3>) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    for p in pts { ids.push(m.add_vert(p)) }
+    ids
+}
+
+/// Create a box with uniform 45-degree chamfered edges along all 4 vertical corners and top/bottom perimeters.
+pub fn make_chamfer_box(w: f64, d: f64, h: f64, bevel: f64, centered: bool) -> cad_math.TriMesh {
+    let max_b = std.f64.min(std.f64.min(w, d), h) * 0.4
+    let b = std.f64.clamp(bevel, 0.0, max_b)
+    if b <= 1.0e-5 { return make_box(w, d, h, centered) }
+    let hx = w * 0.5
+    let hy = d * 0.5
+    let ox = if centered { 0.0 } else { hx }
+    let oy = if centered { 0.0 } else { hy }
+    let z0 = if centered { -h * 0.5 } else { 0.0 }
+    let z3 = z0 + h
+    let z1 = z0 + b
+    let z2 = z3 - b
+
+    let r0 = chamfer_oct_ring(ox, oy, hx - b, hy - b, b * 0.5, z0)
+    let r1 = chamfer_oct_ring(ox, oy, hx,     hy,     b,       z1)
+    let r2 = chamfer_oct_ring(ox, oy, hx,     hy,     b,       z2)
+    let r3 = chamfer_oct_ring(ox, oy, hx - b, hy - b, b * 0.5, z3)
+
+    let m = cad_math.TriMesh.new()
+    let i0 = add_ring_verts(mut m, r0)
+    let i1 = add_ring_verts(mut m, r1)
+    let i2 = add_ring_verts(mut m, r2)
+    let i3 = add_ring_verts(mut m, r3)
+    let bot_c = m.add_vert(cad_math.Vec3.new(ox, oy, z0))
+    let top_c = m.add_vert(cad_math.Vec3.new(ox, oy, z3))
+
+    for k in 0..8u64 {
+        let nk = (k + 1) % 8
+        m.add_tri(bot_c, i0[nk], i0[k])
+        m.add_quad(i0[k], i0[nk], i1[nk], i1[k])
+        m.add_quad(i1[k], i1[nk], i2[nk], i2[k])
+        m.add_quad(i2[k], i2[nk], i3[nk], i3[k])
+        m.add_tri(top_c, i3[k], i3[nk])
+    }
+    m
+}
+
+/// Create a hollow thin-walled shell by offsetting vertices inward by `thickness` along averaged vertex normals.
+pub fn shell_mesh(m: cad_math.TriMesh, thickness: f64) -> cad_math.TriMesh {
+    let t = std.f64.max(thickness, 1.0e-4)
+    if m.is_empty() { return m.clone() }
+    let normals = Vec.filled<cad_math.Vec3>(m.verts.len(), cad_math.Vec3.zero())
+    for tri in m.tris {
+        let a = m.verts[tri.a]
+        let b = m.verts[tri.b]
+        let c = m.verts[tri.c]
+        let fn_n = b.sub(a).cross(c.sub(a)).norm()
+        normals[tri.a] = normals[tri.a].add(fn_n)
+        normals[tri.b] = normals[tri.b].add(fn_n)
+        normals[tri.c] = normals[tri.c].add(fn_n)
+    }
+    let inner = cad_math.TriMesh.new()
+    for i in 0..m.verts.len() {
+        let n = normals[i].norm()
+        inner.verts.push(m.verts[i].sub(n.scale(t)))
+    }
+    for tri in m.tris { inner.tris.push(cad_math.TriIdx { a: tri.a, b: tri.c, c: tri.b }) }
+    let out = m.clone()
+    out.append(inner)
+    out
+}

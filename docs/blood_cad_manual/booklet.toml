@@ -1,0 +1,6 @@
+title    = "Blood CAD Manual"
+subtitle = "Native parametric 2D/3D CAD modeling, sketching, rendering, and CLI automation in Blood"
+author   = "Hero Engineering"
+date     = "2026"
+template = "clean-eu"
+formats  = ["pdf", "ebook"]

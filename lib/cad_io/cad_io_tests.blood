@@ -1,0 +1,60 @@
+/// Round-trip unit tests for Binary/ASCII STL, Wavefront OBJ, DXF, STEP AP214, SVG, and .bcad project I/O.
+namespace cad_io
+
+fn approx(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol }
+
+test "Binary and ASCII STL round-trips preserve geometry and volume" {
+    let box_m = cad_kernel.make_box(20.0, 15.0, 10.0, true)
+    let bin = write_stl_binary(box_m, "test_box")
+    assert bin.len() == 84 + 12 * 50
+    let from_bin = read_stl(bin.view_of())?
+    assert from_bin.tris.len() == 12
+    assert approx(from_bin.mass_props().volume, 3000.0, 1.0e-3)
+
+    let asc = write_stl_ascii(box_m, "test_box")
+    assert asc.starts_with("solid test_box") && asc.contains("endsolid test_box")
+    let from_asc = read_stl(std.bytes.of_str(asc).view_of())?
+    assert from_asc.tris.len() == 12
+    assert approx(from_asc.mass_props().volume, 3000.0, 1.0e-3)
+}
+
+test "Wavefront OBJ write and read round-trip preserves vertices and volume" {
+    let cyl = cad_kernel.make_cylinder(8.0, 12.0, 24, true)
+    let expected_vol = cyl.mass_props().volume
+    let obj_text = write_obj(cyl, "Shaft")
+    assert obj_text.contains("o Shaft") && obj_text.contains("f ")
+    let loaded = read_obj(obj_text)?
+    assert approx(loaded.mass_props().volume, expected_vol, 1.0e-3)
+}
+
+test "DXF 2D sketch write and read round-trip" {
+    let sk = cad_sketch.Sketch.new("Plate", .XY, 0.0)
+    let _ = sk.add_rect(0.0, 0.0, 50.0, 30.0)
+    let _ = sk.add_circle(25.0, 15.0, 6.0)
+    let dxf = write_dxf_sketch(sk)
+    assert dxf.contains("AC1015") && dxf.contains("LINE") && dxf.contains("CIRCLE") && dxf.contains("EOF")
+    let loaded = read_dxf_sketch(dxf, "Reloaded")
+    assert loaded.entities.len() == 5
+}
+
+test "STEP AP214, SVG view, and .bcad JSON project round-trip" {
+    let doc = cad_kernel.sample_bracket()
+    let res = doc.rebuild()
+
+    let step = write_step(res.combined, "Mounting_Bracket")
+    assert step.starts_with("ISO-10303-21;")
+    assert step.contains("FACETED_BREP('Mounting_Bracket'")
+    assert step.contains("CLOSED_SHELL")
+    assert step.contains("END-ISO-10303-21;")
+
+    let cam = cad_render.Camera.iso()
+    cam.fit_bounds(res.props.bounds)
+    let svg = write_svg_view(res.bodies, doc.sketches, cam, 640.0, 480.0, "Bracket")
+    assert svg.starts_with("<svg ") && svg.contains("<polygon ") && svg.contains("</svg>")
+
+    let json = write_project_json(doc)
+    let doc2 = read_project_json(json)?
+    assert doc2.name == doc.name && doc2.features.len() == doc.features.len()
+    let res2 = doc2.rebuild()
+    assert approx(res2.props.volume, res.props.volume, 1.0e-3)
+}

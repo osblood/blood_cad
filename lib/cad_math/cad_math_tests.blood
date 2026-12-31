@@ -1,0 +1,68 @@
+/// Unit tests for cad_math linear algebra, ray intersections, and analytic mass properties.
+namespace cad_math
+
+fn approx(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol }
+
+fn unit_cube() -> TriMesh {
+    let m = TriMesh.new()
+    let v0 = m.add_vert(Vec3.new(0.0, 0.0, 0.0))
+    let v1 = m.add_vert(Vec3.new(1.0, 0.0, 0.0))
+    let v2 = m.add_vert(Vec3.new(1.0, 1.0, 0.0))
+    let v3 = m.add_vert(Vec3.new(0.0, 1.0, 0.0))
+    let v4 = m.add_vert(Vec3.new(0.0, 0.0, 1.0))
+    let v5 = m.add_vert(Vec3.new(1.0, 0.0, 1.0))
+    let v6 = m.add_vert(Vec3.new(1.0, 1.0, 1.0))
+    let v7 = m.add_vert(Vec3.new(0.0, 1.0, 1.0))
+    // Bottom (-Z), Top (+Z), Front (-Y), Back (+Y), Left (-X), Right (+X)
+    m.add_quad(v0, v3, v2, v1)
+    m.add_quad(v4, v5, v6, v7)
+    m.add_quad(v0, v1, v5, v4)
+    m.add_quad(v2, v3, v7, v6)
+    m.add_quad(v0, v4, v7, v3)
+    m.add_quad(v1, v2, v6, v5)
+    m
+}
+
+test "Vec3 arithmetic, cross product, and quaternion rotation" {
+    let x = Vec3.unit_x()
+    let y = Vec3.unit_y()
+    let z = x.cross(y)
+    assert approx(z.x, 0.0, 1.0e-12) && approx(z.y, 0.0, 1.0e-12) && approx(z.z, 1.0, 1.0e-12)
+    let q = Quat.from_axis_angle(Vec3.unit_z(), std.f64.HALF_PI)
+    let r = q.rotate_vec(x)
+    assert approx(r.x, 0.0, 1.0e-12) && approx(r.y, 1.0, 1.0e-12) && approx(r.z, 0.0, 1.0e-12)
+    let mat = Mat4.from_quat(q)
+    let r2 = mat.transform_point(x)
+    assert approx(r2.x, 0.0, 1.0e-12) && approx(r2.y, 1.0, 1.0e-12) && approx(r2.z, 0.0, 1.0e-12)
+}
+
+test "Mat4 composition translates and scales accurately" {
+    let m = Mat4.translate(10.0, 20.0, 30.0).mul(Mat4.scale(2.0, 3.0, 4.0))
+    let p = m.transform_point(Vec3.new(1.0, 2.0, 3.0))
+    assert approx(p.x, 12.0, 1.0e-12) && approx(p.y, 26.0, 1.0e-12) && approx(p.z, 42.0, 1.0e-12)
+}
+
+test "Ray triangle and plane intersections" {
+    let r = Ray.new(Vec3.new(0.25, 0.25, 5.0), Vec3.new(0.0, 0.0, -1.0))
+    let hit = r.intersect_triangle(Vec3.new(0.0, 0.0, 0.0), Vec3.new(1.0, 0.0, 0.0), Vec3.new(0.0, 1.0, 0.0))
+    assert hit is .Some(t) && approx(t, 5.0, 1.0e-12)
+    let miss = r.intersect_triangle(Vec3.new(2.0, 0.0, 0.0), Vec3.new(3.0, 0.0, 0.0), Vec3.new(2.0, 1.0, 0.0))
+    assert miss is .None
+    let pl = Plane.from_points(Vec3.zero(), Vec3.unit_x(), Vec3.unit_y())
+    assert pl is .Some(p) && approx(p.distance(Vec3.new(0.0, 0.0, 5.0)), 5.0, 1.0e-12)
+}
+
+test "Analytic mass properties of unit and scaled cubes" {
+    let c = unit_cube()
+    let props = c.mass_props()
+    assert props.tri_count == 12 && props.vert_count == 8
+    assert approx(props.volume, 1.0, 1.0e-9)
+    assert approx(props.surface_area, 6.0, 1.0e-9)
+    assert approx(props.centroid.x, 0.5, 1.0e-9) && approx(props.centroid.y, 0.5, 1.0e-9) && approx(props.centroid.z, 0.5, 1.0e-9)
+
+    let scaled = c.transform(Mat4.translate(2.0, 4.0, 6.0).mul(Mat4.scale(10.0, 5.0, 2.0)))
+    let sp = scaled.mass_props()
+    assert approx(sp.volume, 100.0, 1.0e-9)
+    assert approx(sp.surface_area, 2.0 * (50.0 + 10.0 + 20.0), 1.0e-9)
+    assert approx(sp.centroid.x, 7.0, 1.0e-9) && approx(sp.centroid.y, 6.5, 1.0e-9) && approx(sp.centroid.z, 7.0, 1.0e-9)
+}

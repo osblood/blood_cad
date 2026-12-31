@@ -1,0 +1,10 @@
+/// Pure-Blood 3D software z-buffered viewport renderer, orbit camera, studio shading, wireframe, and PNG export.
+Package {
+    name: "cad_render"
+    deps: [
+        Dep { name: "cad_math", source: .Path { path: "../cad_math" } }
+        Dep { name: "cad_sketch", source: .Path { path: "../cad_sketch" } }
+        Dep { name: "cad_kernel", source: .Path { path: "../cad_kernel" } }
+        Dep { name: "image", source: .Blood }
+    ]
+}

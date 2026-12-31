@@ -1,0 +1,23 @@
+Workspace {
+    toolchain: "0.0.28"
+    members: [
+        "app",
+        // Our own libraries: lib.own names them, and they are in Git here.
+        "lib/cad_math",
+        "lib/cad_sketch",
+        "lib/cad_kernel",
+        "lib/cad_render",
+        "lib/cad_io",
+        "lib/cad_engine",
+        // The shared ones: `make libs` brings them from ../blood_lib and ../poraui.
+        "lib/rpcbin",
+        "lib/command_line",
+        "lib/ui_debug_api",
+        "lib/ui_debug",
+        "lib/poraui_core",
+        "lib/poraui_theme",
+        "lib/poraui",
+        "lib/poraui_scene",
+        "lib/poraui_capture",
+    ]
+}
