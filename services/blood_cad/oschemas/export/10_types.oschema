@@ -1,6 +1,6 @@
 # blood_cad.export — CAD export and headless 3D render request/response types
 
-ExportFormat = "stl" | "stl_ascii" | "obj" | "step" | "dxf" | "svg" | "bcad"
+ExportFormat = "stl" | "stl_ascii" | "obj" | "step" | "threemf" | "dxf" | "svg" | "bcad"
 
 ViewPreset = "iso" | "front" | "back" | "top" | "bottom" | "left" | "right"
 

@@ -134,6 +134,10 @@ priv fn write_export(doc: cad_kernel.CadDocument, res: cad_kernel.RebuildResult,
             let txt = cad_io.write_step(res.combined, doc.name)
             std.sys.write_text(out_path, txt) catch { _ => fail cad_io.IoErr { why: "Failed to write '$out_path'" } }
         }
+        .ThreeMf => {
+            let txt = cad_io.write_3mf_model(res.combined, doc.name)
+            std.sys.write_text(out_path, txt) catch { _ => fail cad_io.IoErr { why: "Failed to write '$out_path'" } }
+        }
         .Dxf => {
             let txt = if doc.sketches.len() > 0 {
                 cad_io.write_dxf_sketch(doc.sketches[0])
@@ -205,6 +209,8 @@ pub fn dispatch_cli(args: Vec<str>) -> Option<u8> needs { std.sys.Fs, std.sys.St
                 cad_kernel.sample_flange()
             } else if sample == "sketch" {
                 cad_kernel.sample_sketch_part()
+            } else if sample == "gear" {
+                cad_kernel.sample_gear()
             } else {
                 cad_kernel.CadDocument.new("New Part")
             }

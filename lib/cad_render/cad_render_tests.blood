@@ -50,4 +50,7 @@ test "Wireframe, XRay, Gooch, and Light theme modes render cleanly" {
 
     let cs = project_scene_for_canvas(res.bodies, doc.sketches, cam, .ShadedEdges, .Dark, 640.0, 480.0)
     assert cs.tris.len() > 0 && cs.edges.len() > 0 && cs.grid.len() > 0 && cs.sketch_lines.len() > 0 && cs.triad.len() == 3
+
+    let cut = render_viewport_opts(res.bodies, doc.sketches, cam, .ShadedEdges, .Dark, 120, 90, RenderOptions { section_z: .Some(6.0) })
+    assert cut.pixels.len() == 120 * 90 * 4
 }

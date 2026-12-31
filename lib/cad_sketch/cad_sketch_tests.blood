@@ -75,3 +75,13 @@ test "Circle and regular polygon profile extraction" {
     let expected = std.f64.PI * 100.0
     assert approx(area, expected, 1.0)
 }
+
+test "Obround slot profile extraction has expected area" {
+    let sk = Sketch.new("SlotSketch", .XY, 0.0)
+    let _ = sk.add_slot(0.0, 0.0, 30.0, 10.0)
+    let prof = sk.to_closed_profile(32)
+    assert prof.len() >= 20
+    // Straight section 20x10 = 200 + circle r=5 => pi*25 ~= 78.54 => total ~= 278.5
+    let area = polygon_signed_area(prof)
+    assert approx(area, 278.5, 4.0)
+}

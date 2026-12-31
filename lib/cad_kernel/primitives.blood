@@ -304,3 +304,78 @@ pub fn revolve_profile(profile: Vec<cad_math.Vec2>, angle_deg: f64, segments: u6
     }
     if vol6 < 0.0 { m.flip_normals() } else { m }
 }
+
+priv fn resample_profile(poly: Vec<cad_math.Vec2>, count: u64) -> Vec<cad_math.Vec2> {
+    let out: Vec<cad_math.Vec2> = []
+    let n = poly.len()
+    if n < 3 || count < 3 { return out }
+    let cum: Vec<f64> = [0.0]
+    let total: f64 = 0.0
+    for i in 0..n {
+        let j = (i + 1) % n
+        total += poly[i].dist(poly[j])
+        cum.push(total)
+    }
+    if total <= cad_math.EPS { return out }
+    for k in 0..count {
+        let target = total * k.to_f64() / count.to_f64()
+        let seg: u64 = 0
+        while seg + 1 < n && cum[seg + 1] < target { seg += 1 }
+        let s0 = cum[seg]
+        let s1 = cum[seg + 1]
+        let t = if s1 - s0 > cad_math.EPS { (target - s0) / (s1 - s0) } else { 0.0 }
+        let a = poly[seg]
+        let b = poly[(seg + 1) % n]
+        out.push(cad_math.Vec2.new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t))
+    }
+    out
+}
+
+/// Loft a watertight 3D solid connecting two closed 2D profiles at heights `z0` and `z1`.
+pub fn make_loft(profile_a: Vec<cad_math.Vec2>, profile_b: Vec<cad_math.Vec2>, z0: f64, z1: f64) -> cad_math.TriMesh {
+    let m = cad_math.TriMesh.new()
+    if profile_a.len() < 3 || profile_b.len() < 3 || std.f64.abs(z1 - z0) <= cad_math.EPS { return m }
+    let ca = cad_sketch.ensure_ccw(profile_a)
+    let cb = cad_sketch.ensure_ccw(profile_b)
+    let n = std.num.max(std.num.max(ca.len(), cb.len()), 16)
+    let ra = resample_profile(ca, n)
+    let rb = resample_profile(cb, n)
+    if ra.len() < 3 || rb.len() < 3 { return m }
+    let lo_z = std.f64.min(z0, z1)
+    let hi_z = std.f64.max(z0, z1)
+    let bot_p = if z0 <= z1 { ra.clone() } else { rb.clone() }
+    let raw_top = if z0 <= z1 { rb.clone() } else { ra.clone() }
+    // Choose cyclic starting index on top profile that minimizes total squared rib length (zero twist).
+    let best_shift: u64 = 0
+    let best_cost: f64 = 1.0e30
+    for sh in 0..n {
+        let cost: f64 = 0.0
+        for i in 0..n {
+            let d = bot_p[i].sub(raw_top[(i + sh) % n])
+            cost += d.dot(d)
+        }
+        if cost < best_cost {
+            best_cost = cost
+            best_shift = sh
+        }
+    }
+    let top_p: Vec<cad_math.Vec2> = []
+    for i in 0..n { top_p.push(raw_top[(i + best_shift) % n]) }
+    let bot: Vec<u64> = []
+    let top: Vec<u64> = []
+    for i in 0..n {
+        bot.push(m.add_vert(cad_math.Vec3.new(bot_p[i].x, bot_p[i].y, lo_z)))
+        top.push(m.add_vert(cad_math.Vec3.new(top_p[i].x, top_p[i].y, hi_z)))
+    }
+    for t in triangulate_polygon_2d(bot_p) {
+        m.add_tri(bot[t.a], bot[t.c], bot[t.b])
+    }
+    for t in triangulate_polygon_2d(top_p) {
+        m.add_tri(top[t.a], top[t.b], top[t.c])
+    }
+    for i in 0..n {
+        let j = (i + 1) % n
+        m.add_quad(bot[i], bot[j], top[j], top[i])
+    }
+    m
+}

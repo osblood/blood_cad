@@ -71,6 +71,7 @@ pub layer Workspace.In(state: std.sync.Mutex<WorkspaceState>): Workspace {
                 "bracket" => cad_kernel.sample_bracket()
                 "flange" => cad_kernel.sample_flange()
                 "sketch" | "lbracket" => cad_kernel.sample_sketch_part()
+                "gear" => cad_kernel.sample_gear()
                 _ => cad_kernel.CadDocument.new(if name.trim() == "" { "Part ${st.next_doc - 1}" } else { name.clone() })
             }
             let session = cad_engine.CadSession.from_doc(move doc)

@@ -23,7 +23,7 @@ pub struct CommandReply {
 pub fn list_commands() -> Vec<CommandInfo> {
     [
         CommandInfo { id: "doc.new", category: "Document", summary: "Create a new empty part document", params: "{\"name\":\"Part\"}" }
-        CommandInfo { id: "doc.sample", category: "Document", summary: "Load a built-in sample (bracket|flange|sketch)", params: "{\"sample\":\"bracket\"}" }
+        CommandInfo { id: "doc.sample", category: "Document", summary: "Load a built-in sample (bracket|flange|sketch|gear)", params: "{\"sample\":\"bracket\"}" }
         CommandInfo { id: "doc.info", category: "Document", summary: "Summarize features, sketches, and mesh stats", params: "{}" }
         CommandInfo { id: "doc.measure", category: "Document", summary: "Compute exact volume, surface area, centroid, and bounds", params: "{}" }
         CommandInfo { id: "doc.undo", category: "Document", summary: "Undo the previous modeling operation", params: "{}" }
@@ -36,6 +36,8 @@ pub fn list_commands() -> Vec<CommandInfo> {
         CommandInfo { id: "feature.chamfer_box", category: "Solid", summary: "Add a box with uniform 45-degree chamfered edges", params: "{\"w\":40,\"d\":30,\"h\":14,\"bevel\":2.5}" }
         CommandInfo { id: "feature.extrude", category: "Solid", summary: "Extrude a closed 2D sketch along its plane normal", params: "{\"sketch_index\":0,\"depth\":15}" }
         CommandInfo { id: "feature.revolve", category: "Solid", summary: "Revolve a closed 2D sketch around the Z axis", params: "{\"sketch_index\":0,\"angle_deg\":360,\"segments\":32}" }
+        CommandInfo { id: "feature.loft", category: "Solid", summary: "Loft a smooth 3D solid between two closed 2D sketches", params: "{\"sketch_a\":0,\"sketch_b\":1,\"height\":24}" }
+        CommandInfo { id: "feature.hole", category: "Modify", summary: "Drill a cylindrical hole through the active solid body", params: "{\"diameter\":10,\"depth\":30,\"x\":0,\"y\":0}" }
         CommandInfo { id: "feature.boolean", category: "Modify", summary: "CSG Boolean (union|subtract|intersect) on two feature IDs", params: "{\"op\":\"subtract\",\"target_id\":1,\"tool_id\":2}" }
         CommandInfo { id: "feature.transform", category: "Modify", summary: "Translate, rotate (deg), and scale a solid feature", params: "{\"target_id\":1,\"tx\":0,\"ty\":0,\"tz\":10,\"rx\":0,\"ry\":0,\"rz\":0,\"sx\":1,\"sy\":1,\"sz\":1}" }
         CommandInfo { id: "feature.mirror", category: "Modify", summary: "Mirror a solid across an X, Y, or Z plane", params: "{\"target_id\":1,\"axis\":\"x\",\"offset\":0}" }
@@ -44,8 +46,12 @@ pub fn list_commands() -> Vec<CommandInfo> {
         CommandInfo { id: "feature.shell", category: "Modify", summary: "Create a thin-walled hollow shell", params: "{\"target_id\":1,\"thickness\":2.0}" }
         CommandInfo { id: "feature.suppress", category: "Tree", summary: "Toggle suppression on a feature by ID", params: "{\"id\":1}" }
         CommandInfo { id: "feature.delete", category: "Tree", summary: "Delete a feature from the tree by ID", params: "{\"id\":1}" }
+        CommandInfo { id: "feature.reorder", category: "Tree", summary: "Move a feature up or down in the feature tree", params: "{\"id\":1,\"up\":true}" }
+        CommandInfo { id: "param.set", category: "Param", summary: "Define or update a named parametric variable", params: "{\"name\":\"thickness\",\"value\":6,\"unit\":\"mm\"}" }
+        CommandInfo { id: "param.list", category: "Param", summary: "List all named parametric variables", params: "{}" }
         CommandInfo { id: "sketch.rect", category: "Sketch", summary: "Create a constrained 2D rectangle sketch", params: "{\"name\":\"Sketch\",\"w\":40,\"h\":25,\"x\":-20,\"y\":-12.5}" }
         CommandInfo { id: "sketch.circle", category: "Sketch", summary: "Create a 2D circle sketch", params: "{\"name\":\"CircleSketch\",\"cx\":0,\"cy\":0,\"radius\":15}" }
+        CommandInfo { id: "sketch.slot", category: "Sketch", summary: "Create a 2D obround slot sketch", params: "{\"name\":\"SlotSketch\",\"cx\":0,\"cy\":0,\"length\":36,\"width\":14}" }
         CommandInfo { id: "sketch.polygon", category: "Sketch", summary: "Create a regular N-sided polygon sketch", params: "{\"name\":\"PolySketch\",\"cx\":0,\"cy\":0,\"radius\":18,\"sides\":6}" }
         CommandInfo { id: "sketch.solve", category: "Sketch", summary: "Run the geometric constraint solver on a sketch", params: "{\"sketch_index\":0}" }
         CommandInfo { id: "view.preset", category: "View", summary: "Switch camera preset (iso|front|back|top|bottom|left|right)", params: "{\"preset\":\"iso\"}" }
@@ -133,6 +139,8 @@ pub fn execute_json(mut s: CadSession, cmd: str, params_json: str) -> CommandRep
                 cad_kernel.sample_flange()
             } else if which == "sketch" || which == "lbracket" {
                 cad_kernel.sample_sketch_part()
+            } else if which == "gear" {
+                cad_kernel.sample_gear()
             } else {
                 cad_kernel.sample_bracket()
             }
@@ -269,6 +277,34 @@ pub fn execute_json(mut s: CadSession, cmd: str, params_json: str) -> CommandRep
             s.note("Revolved sketch #$sk_idx by ${cad_io.fmt_f64(angle)} deg")
             CommandReply { ok: true, message: "Added Revolve #$fid", feature_id: .Some(fid) }
         }
+        "feature.loft" => {
+            let sa = j_u64(params_json, "sketch_a", 0)
+            let sb = j_u64(params_json, "sketch_b", 1)
+            let h = j_f64(params_json, "height", 24.0)
+            if sa >= s.doc.sketches.len() || sb >= s.doc.sketches.len() {
+                return CommandReply { ok: false, message: "Loft requires two valid sketch indices (found ${s.doc.sketches.len()} sketches)" }
+            }
+            s.checkpoint()
+            let name = j_str(params_json, "name", "Loft ${s.doc.next_id}")
+            let fid = s.doc.add_feature(name.clone(), .Loft { sketch_a: sa, sketch_b: sb, height: h }, next_color(s.doc.features.len()))
+            s.selected_feature = .Some(fid)
+            s.refresh()
+            s.note("Lofted sketches #$sa -> #$sb (h=${cad_io.fmt_f64(h)})")
+            CommandReply { ok: true, message: "Added Loft #$fid", feature_id: .Some(fid) }
+        }
+        "feature.hole" => {
+            let dia = j_f64(params_json, "diameter", 10.0)
+            let depth = j_f64(params_json, "depth", 30.0)
+            let x = j_f64(params_json, "x", 0.0)
+            let y = j_f64(params_json, "y", 0.0)
+            s.checkpoint()
+            let name = j_str(params_json, "name", "Hole ${s.doc.next_id}")
+            let fid = s.doc.add_feature(name.clone(), .Hole { diameter: dia, depth, x, y }, next_color(s.doc.features.len()))
+            s.selected_feature = .Some(fid)
+            s.refresh()
+            s.note("Drilled hole dia=${cad_io.fmt_f64(dia)} at (${cad_io.fmt_f64(x)}, ${cad_io.fmt_f64(y)})")
+            CommandReply { ok: true, message: "Added Hole #$fid", feature_id: .Some(fid) }
+        }
         "feature.boolean" => {
             let op_s = std.text.ascii_lower_str(j_str(params_json, "op", "subtract"))
             let op: cad_kernel.BoolOp = if op_s == "union" { .Union } else if op_s == "intersect" { .Intersect } else { .Subtract }
@@ -381,6 +417,44 @@ pub fn execute_json(mut s: CadSession, cmd: str, params_json: str) -> CommandRep
             } else {
                 CommandReply { ok: false, message: "Feature #$fid not found" }
             }
+        }
+        "feature.reorder" => {
+            let fid = j_u64(params_json, "id", 0)
+            let up = j_bool(params_json, "up", true)
+            s.checkpoint()
+            if s.doc.move_feature(fid, up) {
+                s.refresh()
+                s.note("Moved feature #$fid ${if up { "up" } else { "down" }}")
+                CommandReply { ok: true, message: "Reordered #$fid", feature_id: .Some(fid) }
+            } else {
+                CommandReply { ok: false, message: "Cannot reorder feature #$fid" }
+            }
+        }
+        "param.set" => {
+            let name = j_str(params_json, "name", "").trim()
+            if name == "" { return CommandReply { ok: false, message: "param.set requires a name" } }
+            let val = j_f64(params_json, "value", 0.0)
+            let unit = j_str(params_json, "unit", s.doc.units)
+            s.checkpoint()
+            s.doc.set_param(name, val, unit)
+            s.note("Set $name = ${cad_io.fmt_f64(val)} $unit")
+            CommandReply { ok: true, message: "$name = ${cad_io.fmt_f64(val)} $unit", data_json: std.json.encode(s.doc.params) }
+        }
+        "param.list" => {
+            CommandReply { ok: true, message: "${s.doc.params.len()} parameters", data_json: std.json.encode(s.doc.params) }
+        }
+        "sketch.slot" => {
+            s.checkpoint()
+            let name = j_str(params_json, "name", "Slot ${s.doc.sketches.len() + 1}")
+            let cx = j_f64(params_json, "cx", 0.0)
+            let cy = j_f64(params_json, "cy", 0.0)
+            let length = j_f64(params_json, "length", 36.0)
+            let width = j_f64(params_json, "width", 14.0)
+            let sk = cad_sketch.Sketch.new(name, .XY, 0.0)
+            let _ = sk.add_slot(cx, cy, length, width)
+            let idx = s.doc.add_sketch(move sk)
+            s.note("Added slot sketch #$idx (${cad_io.fmt_f64(length)}x${cad_io.fmt_f64(width)})")
+            CommandReply { ok: true, message: "Added slot sketch #$idx", feature_id: .Some(idx) }
         }
         "sketch.rect" => {
             s.checkpoint()
@@ -593,6 +667,30 @@ pub fn execute_line(mut s: CadSession, raw_line: str) -> CommandReply {
             let sides = arg_u64(toks, 1, 6)
             let r = arg_f64(toks, 2, 18.0)
             execute_json(mut s, "sketch.polygon", "{\"sides\":$sides,\"radius\":${cad_io.fmt_f64(r)}}")
+        }
+        "slot" => {
+            let len = arg_f64(toks, 1, 36.0)
+            let wid = arg_f64(toks, 2, 14.0)
+            execute_json(mut s, "sketch.slot", "{\"length\":${cad_io.fmt_f64(len)},\"width\":${cad_io.fmt_f64(wid)}}")
+        }
+        "loft" => {
+            let sa = arg_u64(toks, 1, 0)
+            let sb = arg_u64(toks, 2, 1)
+            let h = arg_f64(toks, 3, 24.0)
+            execute_json(mut s, "feature.loft", "{\"sketch_a\":$sa,\"sketch_b\":$sb,\"height\":${cad_io.fmt_f64(h)}}")
+        }
+        "hole" => {
+            let dia = arg_f64(toks, 1, 10.0)
+            let depth = arg_f64(toks, 2, 30.0)
+            let x = arg_f64(toks, 3, 0.0)
+            let y = arg_f64(toks, 4, 0.0)
+            execute_json(mut s, "feature.hole", "{\"diameter\":${cad_io.fmt_f64(dia)},\"depth\":${cad_io.fmt_f64(depth)},\"x\":${cad_io.fmt_f64(x)},\"y\":${cad_io.fmt_f64(y)}}")
+        }
+        "param" => {
+            let pname = if toks.len() > 1 { toks[1] } else { "width" }
+            let val = arg_f64(toks, 2, 10.0)
+            let unit = if toks.len() > 3 { toks[3] } else { s.doc.units }
+            execute_json(mut s, "param.set", "{\"name\":\"$pname\",\"value\":${cad_io.fmt_f64(val)},\"unit\":\"$unit\"}")
         }
         "extrude" => {
             let idx = arg_u64(toks, 1, 0)

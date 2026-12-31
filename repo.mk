@@ -26,19 +26,23 @@ ui-run: ui ## Build and launch the Blood CAD desktop window
 	@exec $(wildcard $(UI_HOME)/bin/ui-run) target/hcad_ui
 
 ##@ Verification & Docs
+.PHONY: ui app install-ui ui-run snap test-libs test-server test-app docs-check docs-build
 test-libs: libs ## Run unit tests for all own CAD libraries
 	@$(BLOOD) test --guard $(OWN_LIBS)
+
+test-server: gen ## Run OSchema RPC and headless CLI tests for server/
+	@$(BLOOD) test --guard server
 
 test-app: libs ## Run hostless PoraUI harness tests for hcad_ui
 	@$(BLOOD) test --guard ui
 
 snap: ui ## Capture headless PNG screenshots of key CAD scenes into target/snaps/
 	@mkdir -p target/snaps
-	@for s in empty part sketch wireframe flange; do \
+	@for s in empty part sketch wireframe flange gear export_modal new_modal; do \
 	  $(wildcard $(UI_HOME)/bin/ui-run) target/hcad_ui --scene $$s --theme dark --size 1280x820 --snap target/snaps/$${s}_dark.png || exit 1; \
 	done
 	@$(wildcard $(UI_HOME)/bin/ui-run) target/hcad_ui --scene part --theme light --size 1280x820 --snap target/snaps/part_light.png
-	@python3 -c 'import pathlib, struct; files = ["target/snaps/empty_dark.png","target/snaps/part_dark.png","target/snaps/sketch_dark.png","target/snaps/wireframe_dark.png","target/snaps/flange_dark.png","target/snaps/part_light.png"]; bad = [f for f in files if not pathlib.Path(f).read_bytes().startswith(b"\x89PNG\r\n\x1a\n") or len(pathlib.Path(f).read_bytes()) <= 2048 or struct.unpack(">II", pathlib.Path(f).read_bytes()[16:24])[0] < 1280]; assert not bad, f"invalid pngs: {bad}"; print(f"OK: verified {len(files)} PNG snapshots in target/snaps/")'
+	@python3 -c 'import pathlib, struct; files = ["target/snaps/empty_dark.png","target/snaps/part_dark.png","target/snaps/sketch_dark.png","target/snaps/wireframe_dark.png","target/snaps/flange_dark.png","target/snaps/gear_dark.png","target/snaps/export_modal_dark.png","target/snaps/new_modal_dark.png","target/snaps/part_light.png"]; bad = [f for f in files if not pathlib.Path(f).read_bytes().startswith(b"\x89PNG\r\n\x1a\n") or len(pathlib.Path(f).read_bytes()) <= 2048 or struct.unpack(">II", pathlib.Path(f).read_bytes()[16:24])[0] < 1280]; assert not bad, f"invalid pngs: {bad}"; print(f"OK: verified {len(files)} PNG snapshots in target/snaps/")'
 
 docs-check: ## Validate manual chapter ordering with hdocs
 	@hdocs check docs/blood_cad_manual

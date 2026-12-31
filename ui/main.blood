@@ -1,4 +1,4 @@
-/// `hcad_ui`: Native GPU desktop CAD workbench built on PoraUI (`poraui.*`).
+/// `hcad_ui`: Native GPU desktop CAD workbench built on PoraUI (`poraui.*`) with full-resolution GPU viewport capture and host File I/O.
 namespace hcad_ui
 
 priv fn wants_capture(args: Vec<str>) -> bool {
@@ -10,18 +10,222 @@ priv fn wants_capture(args: Vec<str>) -> bool {
     false
 }
 
-/// Entry point for the desktop CAD window supporting `poraui.capture`, `--debug`, and standard Hero flags.
+priv fn flag_after(args: Vec<str>, name: str) -> Option<str> {
+    for i in 0..args.len() {
+        if args[i] == name && i + 1 < args.len() { return .Some(args[i + 1].clone()) }
+    }
+    .None
+}
+
+priv fn parse_size_arg(raw: str) -> (u32, u32) {
+    let parts = raw.split("x")
+    if parts.len() == 2 {
+        let w = std.num.parse_u64(parts[0]) catch { std.Malformed | std.Overflow => 1280u64 }
+        let h = std.num.parse_u64(parts[1]) catch { std.Malformed | std.Overflow => 820u64 }
+        return (std.num.clamp(w, 640, 3840).to_u32(), std.num.clamp(h, 480, 2160).to_u32())
+    }
+    (1280u32, 820u32)
+}
+
+priv fn compute_vp_size(win_w: u32, win_h: u32) -> (u32, u32) {
+    let vw = if win_w > 518 { win_w - 518 } else { 400u32 }
+    let vh = if win_h > 164 { win_h - 164 } else { 320u32 }
+    (vw, vh)
+}
+
+priv fn write_order_text(path: str, text: str) -> Option<str> needs { std.sys.Fs } {
+    std.sys.write_text(path, text) catch {
+        std.sys.IoError { kind, .. } => return .Some("Cannot write $path ($kind)")
+    }
+    .None
+}
+
+priv fn write_order_bytes(path: str, bytes: Vec<u8>) -> Option<str> needs { std.sys.Fs } {
+    std.sys.Fs.write(path, bytes) catch {
+        std.sys.IoError { kind, .. } => return .Some("Cannot write $path ($kind)")
+    }
+    .None
+}
+
+/// Process queued Open / Save / Export orders on the host filesystem cleanly outside pure `ui.App.on`.
+priv fn process_orders(mut s: Model) -> bool needs { std.sys.Fs } {
+    if s.orders.is_empty() { return false }
+    let pending = std.mem.take(mut s.orders)
+    for order in pending {
+        match order {
+            .OpenFile { path } => {
+                match cad_io.detect_format(path) {
+                    .Bcad => {
+                        let text = std.sys.Fs.read_text(path) catch {
+                            std.sys.IoError { kind, .. } => {
+                                s.apply_file_result(false, "Open Failed", "Cannot read $path ($kind)")
+                                continue
+                            }
+                            std.Malformed { .. } => {
+                                s.apply_file_result(false, "Open Failed", "$path is not valid UTF-8")
+                                continue
+                            }
+                        }
+                        let doc = cad_io.read_project_json(text) catch {
+                            e => {
+                                s.apply_file_result(false, "Invalid .bcad", e.why)
+                                continue
+                            }
+                        }
+                        s.load_external_doc(path, move doc)
+                    }
+                    .Dxf => {
+                        let text = std.sys.Fs.read_text(path) catch {
+                            std.sys.IoError { kind, .. } => {
+                                s.apply_file_result(false, "Open Failed", "Cannot read $path ($kind)")
+                                continue
+                            }
+                            std.Malformed { .. } => {
+                                s.apply_file_result(false, "Open Failed", "$path is not valid UTF-8")
+                                continue
+                            }
+                        }
+                        let sk = cad_io.read_dxf_sketch(text, path)
+                        let doc = cad_kernel.CadDocument.new("Imported DXF")
+                        let idx = doc.add_sketch(move sk)
+                        let _ = doc.add_feature("DXF Extrude", .SketchExtrude { sketch_index: idx, depth: 10.0 }, cad_kernel.Rgb.new(88, 156, 214))
+                        s.load_external_doc(path, move doc)
+                    }
+                    _ => {
+                        s.apply_file_result(false, "Unsupported Format", "Open supports .bcad and .dxf (got $path)")
+                    }
+                }
+            }
+            .SaveFile { path } => {
+                let json = cad_io.write_project_json(s.session.doc)
+                if write_order_text(path, json) is .Some(err) {
+                    s.apply_file_result(false, "Save Failed", err)
+                } else {
+                    s.apply_file_result(true, "Saved Project", path)
+                }
+            }
+            .ExportFile { path, format_idx, ascii, light_theme } => {
+                let doc = s.session.doc
+                let res = s.session.rebuild
+                let (err, ok_msg): (Option<str>, str) = if format_idx == 0 {
+                    if ascii {
+                        (write_order_text(path, cad_io.write_stl_ascii(res.combined, doc.name)), "Wrote ASCII STL (${res.props.tri_count} tris)")
+                    } else {
+                        (write_order_bytes(path, cad_io.write_stl_binary(res.combined, doc.name)), "Wrote Binary STL (${res.props.tri_count} tris)")
+                    }
+                } else if format_idx == 1 {
+                    (write_order_text(path, cad_io.write_obj(res.combined, doc.name)), "Wrote Wavefront OBJ (${res.props.tri_count} tris)")
+                } else if format_idx == 2 {
+                    (write_order_text(path, cad_io.write_step(res.combined, doc.name)), "Wrote STEP AP214 ($path)")
+                } else if format_idx == 3 {
+                    (write_order_text(path, cad_io.write_3mf_model(res.combined, doc.name)), "Wrote 3MF Model ($path)")
+                } else if format_idx == 4 {
+                    let txt = if doc.sketches.len() > 0 { cad_io.write_dxf_sketch(doc.sketches[0]) } else { cad_io.write_dxf_mesh_xy(res.combined) }
+                    (write_order_text(path, txt), "Wrote DXF ($path)")
+                } else if format_idx == 5 {
+                    let txt = cad_io.write_svg_view(res.bodies, doc.sketches, s.session.camera, 800.0, 600.0, doc.name)
+                    (write_order_text(path, txt), "Wrote SVG View ($path)")
+                } else {
+                    let rt: cad_render.RenderTheme = if light_theme { .Light } else { .Dark }
+                    let fb = cad_render.render_viewport(res.bodies, doc.sketches, s.session.camera, s.session.display_mode, rt, 1024, 768)
+                    let png = fb.to_png() catch { e => {
+                        s.apply_file_result(false, "PNG Failed", "$e")
+                        continue
+                    } }
+                    (write_order_bytes(path, png), "Rendered PNG 1024x768 ($path)")
+                }
+                if err is .Some(msg) {
+                    s.apply_file_result(false, "Export Failed", msg)
+                } else {
+                    s.apply_file_result(true, "Export Complete", ok_msg)
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Capture a headless GPU PNG snapshot WITH the real full-resolution z-buffered 3D viewport texture uploaded via `sh.upload_image`.
+priv fn capture_headless(args: Vec<str>) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio } {
+    if args.contains("--list-scenes") {
+        for name in SCENES {
+            std.sys.Stdio.write_out("$name\n") catch { std.sys.IoError { .. } => return 2 }
+        }
+        return 0
+    }
+    let scene_name = flag_after(args, "--scene") ?? "part"
+    let valid = for s in SCENES { if s == scene_name { break true } } else { false }
+    if !valid {
+        std.sys.Stdio.eprintln("Unknown scene $scene_name. Use --list-scenes.")
+        return 2
+    }
+    let snap_path = flag_after(args, "--snap") ?? ""
+    if snap_path == "" {
+        std.sys.Stdio.eprintln("Headless capture requires --snap <path.png>.")
+        return 2
+    }
+    let dark = (flag_after(args, "--theme") ?? "dark") != "light"
+    let (win_w, win_h) = parse_size_arg(flag_after(args, "--size") ?? "1280x820")
+    let (vp_w, vp_h) = compute_vp_size(win_w, win_h)
+
+    let model = scene(scene_name, dark)
+    model.vp_w = vp_w
+    model.vp_h = vp_h
+
+    let sh = ui.Window.open(win_w.to_f32(), win_h.to_f32(), "Blood CAD", if dark { .Dark } else { .Light }, .Headless { scale: .Scale1x })
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("Could not open native Blood GPU headless surface")
+        return 2
+    }
+    defer sh.close()
+
+    // Upload the full-resolution software z-buffered 3D CAD viewport texture to the GPU!
+    let fb = model.render_rgba(vp_w, vp_h)
+    let img_id = sh.upload_image(fb.pixels, fb.width.to_u64(), fb.height.to_u64())
+    model.viewport_img = .Some(img_id)
+    model.viewport_dirty = false
+
+    let sc = ui.Scene.open<Msg>(512, win_w.to_f32(), win_h.to_f32())
+    defer sc.close()
+    sc.set_pixel_scale(1.0)
+    sc.input(mut model, .Tick(1_000_000_000))
+    for _ in 0..2u64 {
+        sc.invalidate()
+        let kind = sc.step_host_with(model, mut sh) { st, mut v => ui.App.draw(st, mut v) }
+        let _ = sh.present_offscreen(mut sc, kind, false)
+    }
+
+    let dim = sh.pixel_size()
+    let total = dim.w.to_u64() * dim.h.to_u64() * 4
+    let pixels = Vec.filled<u8>(total, 0u8)
+    let slice = pixels.items.slice_mut(0, total)
+    let got = sh.read_pixels(mut slice)
+    if got != total {
+        std.sys.Stdio.eprintln("Incomplete GPU pixel readback ($got of $total bytes)")
+        return 2
+    }
+    poraui.capture.to_straight_rgba(mut slice, poraui.capture.readback_encoding())
+    let png = image.png_encode(image.Image { w: dim.w, h: dim.h, pixels }) catch {
+        e => {
+            std.sys.Stdio.eprintln("PNG encode failed: $e")
+            return 2
+        }
+    }
+    std.sys.Fs.write_atomic(snap_path, png.view_of()) catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("Write failed ($kind) at $path")
+            return 2
+        }
+    }
+    0
+}
+
+/// Entry point for the desktop CAD window supporting headless `--snap`, `--debug`, and standard Hero flags.
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks } {
         let args = std.os.args()
         if wants_capture(args) {
-            return poraui.capture.command_themed<Model, Msg>(
-                "Blood CAD",
-                SCENES,
-                { _ => poraui.capture.Size { width: 1280, height: 820 } },
-                { m => .Some(m.dark) },
-                { o => scene(o.scene, o.dark) },
-            )
+            return capture_headless(args)
         }
         if command_line.standard(
             command_line.About {
@@ -55,7 +259,13 @@ pub fn main() -> u8 {
             { s, mut v => ui.App.draw(s, mut v) },
             { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); cmds } },
             { mut s, move news =>
-                let changed = false
+                let changed = process_orders(mut s)
+                let (target_w, target_h) = compute_vp_size(news.w.to_u32(), news.h.to_u32())
+                if target_w != s.vp_w || target_h != s.vp_h {
+                    s.vp_w = target_w
+                    s.vp_h = target_h
+                    s.viewport_dirty = true
+                }
                 if pending_upload && !news.images.is_empty() {
                     let release: Vec<ui.ImageId> = []
                     if prev_img is .Some(old) { release.push(old) }

@@ -13,9 +13,13 @@ service ModelService {
   sketch_rect(request: SketchRect)               -> FeatureResult     error: Failed
   sketch_circle(request: SketchCircle)           -> FeatureResult     error: Failed
   sketch_polygon(request: SketchPolygon)         -> FeatureResult     error: Failed
+  sketch_slot(request: SketchSlot)               -> FeatureResult     error: Failed
   sketch_solve(request: SketchSolveReq)          -> SketchSolveResult error: Failed
   extrude(request: ExtrudeReq)                   -> FeatureResult     error: Failed
   revolve(request: RevolveReq)                   -> FeatureResult     error: Failed
+  loft(request: LoftReq)                         -> FeatureResult     error: Failed
+  add_hole(request: HoleReq)                     -> FeatureResult     error: Failed
+  param_set(request: ParamSetReq)                -> FeatureResult     error: Failed
   boolean_op(request: BooleanReq)                -> FeatureResult     error: Failed
   transform(request: TransformReq)               -> FeatureResult     error: Failed
   mirror(request: MirrorReq)                     -> FeatureResult     error: Failed

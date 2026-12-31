@@ -94,6 +94,39 @@ SketchPolygon = {
   name?:       str
 }
 
+SketchSlot = {
+  document_id: str
+  length:      f64
+  width:       f64
+  cx?:         f64
+  cy?:         f64
+  name?:       str
+}
+
+LoftReq = {
+  document_id: str
+  sketch_a:    u64
+  sketch_b:    u64
+  height:      f64
+  name?:       str
+}
+
+HoleReq = {
+  document_id: str
+  diameter:    f64
+  depth:       f64
+  x?:          f64
+  y?:          f64
+  name?:       str
+}
+
+ParamSetReq = {
+  document_id: str
+  name:        str
+  value:       f64
+  unit?:       str
+}
+
 SketchSolveReq = {
   document_id:  str
   sketch_index: u64

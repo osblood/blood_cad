@@ -53,6 +53,11 @@ priv fn run_full_rpc_suite(state: std.sync.Mutex<WorkspaceState>) needs { std.sy
             )?
             assert step_text.starts_with("ISO-10303-21;") && step_text.contains("FACETED_BREP")
 
+            let threemf_text = cad_server.export.ExportApi.export_text(
+                cad_server.export.ExportTextReq { document_id: doc.document_id.clone(), format: .Threemf }
+            )?
+            assert threemf_text.contains("<model unit=\"millimeter\"") && threemf_text.contains("<triangle ")
+
             let png_res = cad_server.export.ExportApi.render_png(
                 cad_server.export.RenderImageReq {
                     document_id: doc.document_id.clone()

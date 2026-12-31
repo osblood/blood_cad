@@ -161,6 +161,28 @@ pub fn Sketch.add_regular_polygon(mut sk: Sketch, cx: f64, cy: f64, radius: f64,
     id
 }
 
+/// Add a closed obround slot centered at `(cx, cy)` with overall `length` along X and `width` along Y.
+pub fn Sketch.add_slot(mut sk: Sketch, cx: f64, cy: f64, length: f64, width: f64) -> u64 {
+    let r = std.f64.max(width * 0.5, 0.5)
+    let half_straight = std.f64.max(length * 0.5 - r, 0.5)
+    let arc_segs: u64 = 10
+    let pts: Vec<u64> = []
+    // Right semicircle (-PI/2 .. +PI/2)
+    for i in 0..=arc_segs {
+        let a = -std.f64.HALF_PI + std.f64.PI * i.to_f64() / arc_segs.to_f64()
+        pts.push(sk.add_point(cx + half_straight + r * std.f64.cos(a), cy + r * std.f64.sin(a), false))
+    }
+    // Left semicircle (+PI/2 .. 3*PI/2)
+    for i in 0..=arc_segs {
+        let a = std.f64.HALF_PI + std.f64.PI * i.to_f64() / arc_segs.to_f64()
+        pts.push(sk.add_point(cx - half_straight + r * std.f64.cos(a), cy + r * std.f64.sin(a), false))
+    }
+    let id = sk.next_id
+    sk.next_id += 1
+    sk.entities.push(.Polygon { id, points: move pts, closed: true })
+    id
+}
+
 /// Signed shoelace area of a 2D polygon (positive for CCW winding).
 pub fn polygon_signed_area(pts: Vec<cad_math.Vec2>) -> f64 {
     if pts.len() < 3 { return 0.0 }

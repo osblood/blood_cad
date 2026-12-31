@@ -94,3 +94,25 @@ test "Patterns, Mirror, Sample Parts, and Undo/Redo history" {
     let .Some(redone) = hist.redo(undone) else { assert false; return () }
     assert redone.features.len() == 1
 }
+
+test "Loft, Hole, Spur Gear sample, ParamVar, and feature reordering" {
+    let sa = cad_sketch.Sketch.new("Base", .XY, 0.0)
+    let _ = sa.add_rect(-10.0, -10.0, 20.0, 20.0)
+    let sb = cad_sketch.Sketch.new("Top", .XY, 0.0)
+    let _ = sb.add_circle(0.0, 0.0, 8.0)
+    let lofted = make_loft(sa.to_closed_profile(16), sb.to_closed_profile(16), 0.0, 20.0).mass_props()
+    assert lofted.volume > 4000.0 && lofted.volume < 8000.0
+
+    let gear = sample_gear()
+    let gres = gear.rebuild()
+    assert gres.errors.is_empty() && gres.props.volume > 10000.0 && gear.params.len() == 4
+
+    let doc = CadDocument.new("OrderTest")
+    let f1 = doc.add_feature("F1", .Box { w: 30.0, d: 30.0, h: 12.0, centered: true }, Rgb.new(88, 156, 214))
+    let f2 = doc.add_feature("H1", .Hole { diameter: 10.0, depth: 20.0, x: 0.0, y: 0.0 }, Rgb.new(200, 80, 80))
+    doc.set_param("plate_w", 30.0, "mm")
+    let r = doc.rebuild()
+    assert r.errors.is_empty() && r.props.volume < 10800.0 && r.props.volume > 9000.0
+    assert doc.move_feature(f2, true) && doc.features[0].id == f2
+    assert doc.move_feature(f1, true) && doc.features[0].id == f1
+}

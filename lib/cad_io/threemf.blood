@@ -1,0 +1,32 @@
+/// 3D Manufacturing Format (3MF) XML model export.
+namespace cad_io
+
+/// Export a watertight triangle mesh as a 3MF 3D Model XML payload (`unit="millimeter"`).
+pub fn write_3mf_model(mesh: cad_math.TriMesh, name: str) -> str {
+    let safe = name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+    out.push("<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n")
+    out.push("  <metadata name=\"Application\">Blood CAD (hcad)</metadata>\n")
+    out.push("  <metadata name=\"Title\">$safe</metadata>\n")
+    out.push("  <resources>\n")
+    out.push("    <object id=\"1\" name=\"$safe\" type=\"model\">\n")
+    out.push("      <mesh>\n")
+    out.push("        <vertices>\n")
+    for v in mesh.verts {
+        out.push("          <vertex x=\"${fmt_f64(v.x)}\" y=\"${fmt_f64(v.y)}\" z=\"${fmt_f64(v.z)}\" />\n")
+    }
+    out.push("        </vertices>\n")
+    out.push("        <triangles>\n")
+    for t in mesh.tris {
+        out.push("          <triangle v1=\"${t.a}\" v2=\"${t.b}\" v3=\"${t.c}\" />\n")
+    }
+    out.push("        </triangles>\n")
+    out.push("      </mesh>\n")
+    out.push("    </object>\n")
+    out.push("  </resources>\n")
+    out.push("  <build>\n")
+    out.push("    <item objectid=\"1\" />\n")
+    out.push("  </build>\n")
+    out.push("</model>\n")
+    out
+}

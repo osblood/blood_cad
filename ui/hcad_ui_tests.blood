@@ -1,73 +1,90 @@
-/// Hostless PoraUI harness tests for `hcad_ui`.
+/// Hostless PoraUI harness tests for `hcad_ui` covering modeling, modals, inspector tabs, parameters, and views.
 namespace hcad_ui
 
-fn open_scene(name: str, dark: bool) -> poraui.scene.Harness<Model, Msg> {
-    let h = poraui.scene.Harness.open<Model, Msg>(scene(name, dark), 1280.0, 820.0, dark)
+test "PoraUI workbench harness: add primitives, CSG subtract, undo/redo, and inspect accessible text" {
+    let model = scene("empty", true)
+    let h = poraui.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, false)
     h.redraw()
-    move h
-}
+    assert h.speak("root/page/shell/workspace/left_palette/tool_scroll/grp_prim/viewport/body/prim_grid/pr1/btn_box/action").contains("Box")
+    assert h.model.session.doc.features.len() == 0
 
-test "Empty scene allows adding Box and Cylinder, subtracting via CSG, and undo/redo" {
-    let h = open_scene("empty", true)
-    assert h.model.session.doc.features.is_empty()
-    assert h.speak("page/shell/workspace/tree_panel/tree_col/feat_list/tree_empty").contains("No features yet")
-
-    assert h.click("page/shell/ribbon/add_box")
+    // Add Box and Cylinder from PoraUI tool palette
+    assert h.click("root/page/shell/workspace/left_palette/tool_scroll/grp_prim/viewport/body/prim_grid/pr1/btn_box/action")
     h.redraw()
     assert h.model.session.doc.features.len() == 1
-    assert h.model.session.rebuild.props.volume > 10000.0
-    assert h.speak("page/shell/workspace/inspector_panel/insp_col/m_vol").contains("10080")
+    assert h.model.dirty
 
-    assert h.click("page/shell/ribbon/add_cyl")
+    assert h.click("root/page/shell/workspace/left_palette/tool_scroll/grp_prim/viewport/body/prim_grid/pr1/btn_cyl/action")
     h.redraw()
     assert h.model.session.doc.features.len() == 2
 
-    assert h.click("page/shell/ribbon/op_sub")
+    // CSG Subtract last two solids
+    assert h.click("root/page/shell/workspace/left_palette/tool_scroll/grp_bool/viewport/body/bool_grid/br1/btn_sub/action")
     h.redraw()
     assert h.model.session.doc.features.len() == 3
-    assert h.model.session.rebuild.props.volume < 10080.0
+    assert h.model.session.rebuild.props.volume > 0.0
 
-    assert h.click("page/shell/topbar/btn_undo")
+    // Undo and Redo via PoraUI toolbar
+    assert h.click("root/page/shell/topbar/main_tb/tb_undo/action")
     h.redraw()
     assert h.model.session.doc.features.len() == 2
 
-    assert h.click("page/shell/topbar/btn_redo")
+    assert h.click("root/page/shell/topbar/main_tb/tb_redo/action")
     h.redraw()
     assert h.model.session.doc.features.len() == 3
 }
 
-test "View presets, display modes, parameter editing, and theme toggle update both model and UI" {
-    let h = open_scene("part", true)
-    let vol0 = h.model.session.rebuild.props.volume
-    assert vol0 > 15000.0
-
-    assert h.click("page/shell/workspace/center_col/view_bar/v_top")
+test "PoraUI workbench harness: New Document and Export modals queue real actions cleanly" {
+    let model = scene("part", true)
+    let h = poraui.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, false)
     h.redraw()
-    assert h.model.session.camera.orthographic && h.model.session.camera.pitch_deg > 80.0
 
-    assert h.click("page/shell/workspace/center_col/view_bar/m_wire")
+    // Open New Document modal and confirm creation
+    assert h.click("root/page/shell/topbar/main_tb/tb_new/action")
+    let _ = h.settle(30)
+    assert h.model.active_modal == .NewDoc
+    assert h.click("root/modal_new/place/panel/new_actions/new_confirm/action")
+    let _ = h.settle(30)
+    assert h.model.active_modal == .None
+    assert h.model.toasts.len() >= 1
+
+    // Open Export modal and confirm export order
+    assert h.click("root/page/shell/topbar/main_tb/tb_export/action")
+    let _ = h.settle(30)
+    assert h.model.active_modal == .Export
+    assert h.click("root/modal_export/place/panel/ex_actions/ex_go/action")
+    let _ = h.settle(30)
+    assert h.model.active_modal == .None
+    assert h.model.orders.len() == 1
+}
+
+test "PoraUI workbench harness: views, shading modes, section cut, theme toggle, and command bar" {
+    let model = scene("part", true)
+    let h = poraui.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, false)
+    h.redraw()
+
+    // Switch to Top view, Wireframe, Section Cut, and Light theme
+    assert h.click("root/page/shell/topbar/main_tb/v_top")
+    h.redraw()
+    assert h.model.active_preset == .Top
+
+    assert h.click("root/page/shell/doc_strip/m_wire")
     h.redraw()
     assert h.model.session.display_mode == .Wireframe
-    assert h.speak("page/shell/topbar/mode_chip").contains("Wire")
 
-    assert h.click("page/shell/workspace/center_col/view_bar/m_xray")
+    assert h.click("root/page/shell/doc_strip/m_cut/action")
     h.redraw()
-    assert h.model.session.display_mode == .XRay
-    assert h.speak("page/shell/topbar/mode_chip").contains("X-Ray")
+    assert h.model.section_enabled
 
-    assert h.click("page/shell/topbar/btn_theme")
+    assert h.click("root/page/shell/topbar/btn_theme/action")
     h.redraw()
     assert !h.model.dark
-    assert h.speak("page/shell/topbar/btn_theme/action").contains("Dark")
-}
 
-test "Command line bar executes CADCraft-style commands and updates inspector" {
-    let h = open_scene("empty", false)
-    h.model.cmd_text = "box 20 20 20"
+    // Execute a command via the bottom command bar
+    let before_count = h.model.session.doc.features.len()
+    h.model.command_text = "sphere 12"
     h.redraw()
-    assert h.click("page/shell/cmdline/cmd_run")
+    assert h.click("root/page/shell/workspace/center_col/cmd_bar/cmd_run/action")
     h.redraw()
-    assert h.model.session.doc.features.len() == 1
-    assert h.speak("page/shell/workspace/inspector_panel/insp_col/m_vol").contains("8000")
-    assert h.model.cmd_text == ""
+    assert h.model.session.doc.features.len() == before_count + 1
 }

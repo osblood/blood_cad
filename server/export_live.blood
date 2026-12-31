@@ -41,6 +41,7 @@ priv fn resolve_format(path: str, explicit: std.Option<ExportFormat>) -> ExportF
         .Stl => .Stl
         .Obj => .Obj
         .Step => .Step
+        .ThreeMf => .Threemf
         .Dxf => .Dxf
         .Svg => .Svg
         .Bcad => .Bcad
@@ -55,6 +56,7 @@ priv fn format_text_for(d: cad_server.OpenDoc, fmt: ExportFormat, preset: cad_re
         .Stl | .StlAscii => cad_io.write_stl_ascii(res.combined, doc.name)
         .Obj => cad_io.write_obj(res.combined, doc.name)
         .Step => cad_io.write_step(res.combined, doc.name)
+        .Threemf => cad_io.write_3mf_model(res.combined, doc.name)
         .Dxf => if doc.sketches.len() > 0 { cad_io.write_dxf_sketch(doc.sketches[0]) } else { cad_io.write_dxf_mesh_xy(res.combined) }
         .Svg => {
             let cam = cad_render.Camera.from_preset(preset, 100.0, res.props.bounds.center())

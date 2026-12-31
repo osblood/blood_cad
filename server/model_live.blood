@@ -96,6 +96,13 @@ pub layer ModelApi.Live: ModelApi needs { cad_server.Workspace, rpcbin.Caller } 
         exec_feature(request.document_id, "sketch.polygon", json)?
     }
 
+    fn sketch_slot(request: SketchSlot) -> FeatureResult fails { rpcbin.Fault } {
+        let cx = request.cx ?? 0.0
+        let cy = request.cy ?? 0.0
+        let json = "{\"length\":${cad_io.fmt_f64(request.length)},\"width\":${cad_io.fmt_f64(request.width)},\"cx\":${cad_io.fmt_f64(cx)},\"cy\":${cad_io.fmt_f64(cy)}${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "sketch.slot", json)?
+    }
+
     fn sketch_solve(request: SketchSolveReq) -> SketchSolveResult fails { rpcbin.Fault } {
         cad_server.require_caller()?
         let .Some(rep) = cad_server.Workspace.solve_sketch(request.document_id, request.sketch_index) else {
@@ -119,6 +126,25 @@ pub layer ModelApi.Live: ModelApi needs { cad_server.Workspace, rpcbin.Caller } 
         let segs = request.segments ?? 32
         let json = "{\"sketch_index\":${request.sketch_index},\"angle_deg\":${cad_io.fmt_f64(ang)},\"segments\":$segs${opt_name_kv(request.name)}}"
         exec_feature(request.document_id, "feature.revolve", json)?
+    }
+
+    fn loft(request: LoftReq) -> FeatureResult fails { rpcbin.Fault } {
+        let json = "{\"sketch_a\":${request.sketch_a},\"sketch_b\":${request.sketch_b},\"height\":${cad_io.fmt_f64(request.height)}${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "feature.loft", json)?
+    }
+
+    fn add_hole(request: HoleReq) -> FeatureResult fails { rpcbin.Fault } {
+        let x = request.x ?? 0.0
+        let y = request.y ?? 0.0
+        let json = "{\"diameter\":${cad_io.fmt_f64(request.diameter)},\"depth\":${cad_io.fmt_f64(request.depth)},\"x\":${cad_io.fmt_f64(x)},\"y\":${cad_io.fmt_f64(y)}${opt_name_kv(request.name)}}"
+        exec_feature(request.document_id, "feature.hole", json)?
+    }
+
+    fn param_set(request: ParamSetReq) -> FeatureResult fails { rpcbin.Fault } {
+        let unit = request.unit ?? "mm"
+        let safe = request.name.replace("\"", "'")
+        let json = "{\"name\":\"$safe\",\"value\":${cad_io.fmt_f64(request.value)},\"unit\":\"$unit\"}"
+        exec_feature(request.document_id, "param.set", json)?
     }
 
     fn boolean_op(request: BooleanReq) -> FeatureResult fails { rpcbin.Fault } {

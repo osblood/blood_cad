@@ -11,6 +11,14 @@ pub struct Rgb {
 
 pub fn Rgb.new(r: u8, g: u8, b: u8) -> Rgb { Rgb { r, g, b } }
 
+/// Named parametric variable (e.g. `wall_thickness = 4.0 mm`).
+@derive(std.Json)
+pub struct ParamVar {
+    pub name: str
+    pub value: f64
+    pub unit: str = "mm"
+}
+
 /// Parametric feature operations evaluated in order during rebuild.
 @derive(std.Json)
 pub enum FeatureKind {
@@ -22,6 +30,8 @@ pub enum FeatureKind {
     ChamferBox { w: f64, d: f64, h: f64, bevel: f64, centered: bool }
     SketchExtrude { sketch_index: u64, depth: f64 }
     SketchRevolve { sketch_index: u64, angle_deg: f64, segments: u64 }
+    Loft { sketch_a: u64, sketch_b: u64, height: f64 }
+    Hole { diameter: f64, depth: f64, x: f64, y: f64 }
     Boolean { op: BoolOp, target_id: u64, tool_id: u64 }
     Transform { target_id: u64, tx: f64, ty: f64, tz: f64, rx: f64, ry: f64, rz: f64, sx: f64, sy: f64, sz: f64 }
     Mirror { target_id: u64, axis: MirrorAxis, offset: f64 }
@@ -67,13 +77,14 @@ pub struct RebuildResult {
     pub errors: Vec<str> = []
 }
 
-/// Root parametric CAD document containing 2D sketches and an ordered 3D feature tree.
+/// Root parametric CAD document containing 2D sketches, named parameters, and an ordered 3D feature tree.
 @derive(std.Json)
 pub struct CadDocument {
     pub name: str
     pub units: str = "mm"
     pub sketches: Vec<cad_sketch.Sketch> = []
     pub features: Vec<Feature> = []
+    pub params: Vec<ParamVar> = []
     pub next_id: u64 = 1
 }
 
@@ -119,6 +130,44 @@ pub fn CadDocument.toggle_suppress(mut doc: CadDocument, id: u64) -> bool {
     false
 }
 
+/// Move a feature one slot up or down in the feature tree.
+pub fn CadDocument.move_feature(mut doc: CadDocument, id: u64, up: bool) -> bool {
+    let .Some(i) = doc.feature_index(id) else { return false }
+    if up {
+        if i == 0 { return false }
+        let tmp = doc.features[i - 1].clone()
+        doc.features[i - 1] = doc.features[i].clone()
+        doc.features[i] = move tmp
+        return true
+    }
+    if i + 1 >= doc.features.len() { return false }
+    let tmp = doc.features[i + 1].clone()
+    doc.features[i + 1] = doc.features[i].clone()
+    doc.features[i] = move tmp
+    true
+}
+
+/// Update the display RGB color of a feature by ID.
+pub fn CadDocument.set_feature_color(mut doc: CadDocument, id: u64, color: Rgb) -> bool {
+    if doc.feature_index(id) is .Some(i) {
+        doc.features[i].color = color
+        return true
+    }
+    false
+}
+
+/// Create or update a named parametric variable on the document.
+pub fn CadDocument.set_param(mut doc: CadDocument, name: str, value: f64, unit: str) {
+    for i in 0..doc.params.len() {
+        if doc.params[i].name == name {
+            doc.params[i].value = value
+            doc.params[i].unit = unit.clone()
+            return
+        }
+    }
+    doc.params.push(ParamVar { name: name.clone(), value, unit: unit.clone() })
+}
+
 /// Human-readable short type label for a feature.
 pub fn FeatureKind.label(kind: FeatureKind) -> str {
     match kind {
@@ -130,6 +179,8 @@ pub fn FeatureKind.label(kind: FeatureKind) -> str {
         .ChamferBox { .. } => "ChamferBox"
         .SketchExtrude { .. } => "Extrude"
         .SketchRevolve { .. } => "Revolve"
+        .Loft { .. } => "Loft"
+        .Hole { .. } => "Hole"
         .Boolean { op, .. } => match op {
             .Union => "Union"
             .Subtract => "Subtract"
@@ -210,6 +261,46 @@ pub fn CadDocument.rebuild(doc: CadDocument) -> RebuildResult {
                         let mesh = revolve_profile(prof, angle_deg, segments)
                         active.push(PartBody { feature_id: f.id, name: f.name.clone(), color: f.color, mesh })
                     }
+                }
+            }
+            .Loft { sketch_a, sketch_b, height } => {
+                if sketch_a >= doc.sketches.len() || sketch_b >= doc.sketches.len() {
+                    errors.push("Feature ${f.name}: loft sketch index out of range")
+                } else {
+                    let sa = doc.sketches[sketch_a].clone()
+                    let sb = doc.sketches[sketch_b].clone()
+                    let _ = sa.solve(200, 1.0e-7)
+                    let _ = sb.solve(200, 1.0e-7)
+                    let pa = sa.to_closed_profile(24)
+                    let pb = sb.to_closed_profile(24)
+                    if pa.len() < 3 || pb.len() < 3 {
+                        errors.push("Feature ${f.name}: loft sketches need closed profiles")
+                    } else {
+                        let mesh = make_loft(pa, pb, sa.offset, sa.offset + height)
+                        active.push(PartBody { feature_id: f.id, name: f.name.clone(), color: f.color, mesh })
+                    }
+                }
+            }
+            .Hole { diameter, depth, x, y } => {
+                // Drill a cylindrical hole at (x, y) through the most recent unconsumed active body.
+                let target_idx: Option<u64> = .None
+                let ri = active.len()
+                while ri > 0 {
+                    ri -= 1
+                    if !is_consumed(active[ri].feature_id, consumed) {
+                        target_idx = .Some(ri)
+                        break
+                    }
+                }
+                if target_idx is .Some(ia) {
+                    let cyl = make_cylinder(std.f64.max(diameter * 0.5, 0.25), std.f64.max(depth, 1.0), 14, true)
+                    let tool = transform_mesh(cyl, x, y, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+                    let res = apply_boolean(.Subtract, active[ia].mesh.clone(), tool)
+                    let tid = active[ia].feature_id
+                    consumed.push(tid)
+                    active.push(PartBody { feature_id: f.id, name: f.name.clone(), color: active[ia].color, mesh: res })
+                } else {
+                    errors.push("Feature ${f.name}: no active solid body to drill")
                 }
             }
             .Boolean { op, target_id, tool_id } => {
@@ -372,5 +463,49 @@ pub fn sample_flange() -> CadDocument {
     let lug = doc.add_feature("Bolt Boss", .Cylinder { radius: 3.5, height: 12.0, segments: 10, centered: true }, Rgb.new(235, 168, 72))
     let lug_pos = doc.add_feature("Boss Offset", .Transform { target_id: lug, tx: 20.0, ty: 0.0, tz: 2.0, rx: 0.0, ry: 0.0, rz: 0.0, sx: 1.0, sy: 1.0, sz: 1.0 }, Rgb.new(235, 168, 72))
     let _ = doc.add_feature("6x Bolt Pattern", .CircularPattern { target_id: lug_pos, count: 6, angle_deg: 360.0 }, Rgb.new(235, 168, 72))
+    doc.set_param("flange_radius", 28.0, "mm")
+    doc.set_param("bore_radius", 12.0, "mm")
+    doc.set_param("bolt_count", 6.0, "qty")
+    doc
+}
+
+/// Built-in sample part: 12-tooth involute-style spur gear with hub collar and shaft bore.
+pub fn sample_gear() -> CadDocument {
+    let doc = CadDocument.new("Spur Gear 12T")
+    let sk = cad_sketch.Sketch.new("Gear Teeth Profile", .XY, -5.0)
+    let teeth: u64 = 12
+    let r_root: f64 = 20.0
+    let r_tip: f64 = 25.5
+    let pts: Vec<u64> = []
+    for i in 0..teeth {
+        let base_a = std.f64.TAU * i.to_f64() / teeth.to_f64()
+        let step = std.f64.TAU / teeth.to_f64()
+        let a0 = base_a
+        let a1 = base_a + step * 0.22
+        let a2 = base_a + step * 0.34
+        let a3 = base_a + step * 0.56
+        let a4 = base_a + step * 0.68
+        pts.push(sk.add_point(r_root * std.f64.cos(a0), r_root * std.f64.sin(a0), false))
+        pts.push(sk.add_point(r_root * std.f64.cos(a1), r_root * std.f64.sin(a1), false))
+        pts.push(sk.add_point(r_tip * std.f64.cos(a2), r_tip * std.f64.sin(a2), false))
+        pts.push(sk.add_point(r_tip * std.f64.cos(a3), r_tip * std.f64.sin(a3), false))
+        pts.push(sk.add_point(r_root * std.f64.cos(a4), r_root * std.f64.sin(a4), false))
+    }
+    let id = sk.next_id
+    sk.next_id += 1
+    sk.entities.push(.Polygon { id, points: move pts, closed: true })
+    let sk_idx = doc.add_sketch(move sk)
+    let gear_c = Rgb.new(86, 178, 214)
+    let hub_c = Rgb.new(112, 198, 228)
+    let blank = doc.add_feature("Gear Extrude", .SketchExtrude { sketch_index: sk_idx, depth: 10.0 }, gear_c)
+    let bore = doc.add_feature("Shaft Bore", .Cylinder { radius: 7.0, height: 24.0, segments: 14, centered: true }, Rgb.new(220, 96, 96))
+    let _ = doc.add_feature("Bored Gear", .Boolean { op: .Subtract, target_id: blank, tool_id: bore }, gear_c)
+    let hub = doc.add_feature("Center Hub", .Cylinder { radius: 11.5, height: 15.0, segments: 16, centered: true }, hub_c)
+    let hub_bore = doc.add_feature("Hub Bore", .Cylinder { radius: 7.0, height: 24.0, segments: 14, centered: true }, Rgb.new(220, 96, 96))
+    let _ = doc.add_feature("Hollow Hub", .Boolean { op: .Subtract, target_id: hub, tool_id: hub_bore }, hub_c)
+    doc.set_param("teeth", 12.0, "qty")
+    doc.set_param("pitch_diameter", 45.5, "mm")
+    doc.set_param("face_width", 10.0, "mm")
+    doc.set_param("shaft_bore", 14.0, "mm")
     doc
 }
