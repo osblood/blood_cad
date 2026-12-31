@@ -229,6 +229,7 @@ pub struct Model {
     pub cached_edges: Vec<(cad_math.Vec3, cad_math.Vec3)> = []
     pub cached_edges_tris: u64 = 0
     pub cached_edges_wire: bool = false
+    pub cached_edges_sig: f64 = 0.0
     pub vp_w: u32 = 748
     pub vp_h: u32 = 624
 }
@@ -339,14 +340,24 @@ pub fn Model.new(dark: bool) -> Model {
     }
 }
 
-/// Refresh cached crease edges only when triangle count or wireframe mode changes (never during orbit).
+/// Refresh cached crease edges only when geometry or wireframe mode changes (never during orbit).
 pub fn Model.ensure_cached_edges(mut s: Model) {
-    let tris = s.session.rebuild.props.tri_count
+    let p = s.session.rebuild.props
+    let tris = p.tri_count
     let is_wire = s.session.display_mode == .Wireframe
-    if s.cached_edges_tris != tris || s.cached_edges_wire != is_wire || (tris > 0 && s.cached_edges.is_empty()) {
+    let sig = p.volume + p.surface_area * 13.0 + p.bounds.min.x * 3.0 + p.bounds.max.z * 7.0
+    if tris == 0 {
+        s.cached_edges = []
+        s.cached_edges_tris = 0
+        s.cached_edges_wire = is_wire
+        s.cached_edges_sig = 0.0
+        return
+    }
+    if s.cached_edges_tris != tris || s.cached_edges_wire != is_wire || std.f64.abs(s.cached_edges_sig - sig) > 1e-6 || s.cached_edges.is_empty() {
         s.cached_edges = cad_render.extract_all_edges(s.session.rebuild.bodies.clone(), s.session.display_mode)
         s.cached_edges_tris = tris
         s.cached_edges_wire = is_wire
+        s.cached_edges_sig = sig
     }
 }
 
@@ -566,6 +577,7 @@ priv fn draw_doc_strip(s: Model, mut v: ui.View<Msg>, t: poraui.theme.Theme) {
         ]
         poraui.tabs(mut v, "doc_tabs", doc_items, s.doc_tab, t, poraui.Tabs { secondary: true, size: .Sm }) { nav => Msg.SwitchDocTab { nav } }
         v.spacer("doc_flex", .Fill, .Hug)
+        poraui.toggle_button(mut v, "m_shaded", "Shaded", s.session.display_mode == .Shaded, t, mini_toggle(.Ghost), Msg.SetDisplay { mode: .Shaded })
         poraui.toggle_button(mut v, "m_edges", "Edges", s.session.display_mode == .ShadedEdges, t, mini_toggle(.Ghost), Msg.SetDisplay { mode: .ShadedEdges })
         poraui.toggle_button(mut v, "m_wire", "Wire", s.session.display_mode == .Wireframe, t, mini_toggle(.Ghost), Msg.SetDisplay { mode: .Wireframe })
         poraui.toggle_button(mut v, "m_gooch", "Gooch", s.session.display_mode == .Gooch, t, mini_toggle(.Ghost), Msg.SetDisplay { mode: .Gooch })
@@ -1477,8 +1489,14 @@ impl ui.App<Msg> for Model {
                 s.session = cad_engine.CadSession.from_doc(move doc)
                 s.doc_path = ""
                 s.dirty = false
+                s.tool_tab = if s.new_tpl_idx == 2 || s.new_tpl_idx == 4 { 0 } else { 1 }
+                if s.new_tpl_idx == 2 { s.insp_tab = 1 }
                 s.layout_tab = 0
                 s.selected_draft = .None
+                s.active_preset = .Iso
+                s.zoom_2d = 1.0
+                s.pan_2d_x = 0.0
+                s.pan_2d_y = 0.0
                 s.active_modal = .None
                 s.viewport_dirty = true
                 s.status = "Created '$title' ($units)"
@@ -1542,6 +1560,7 @@ impl ui.App<Msg> for Model {
                         let cid = all_cmds[idx].id.clone()
                         let r = cad_engine.execute_json(mut s.session, cid.clone(), "{}")
                         s.status = r.message.clone()
+                        if r.ok { s.dirty = true }
                         s.viewport_dirty = true
                         push_toast(mut s, cid, r.message, if r.ok { .Success } else { .Warning })
                     }
@@ -1814,8 +1833,10 @@ impl ui.App<Msg> for Model {
                 }
             }
             .SetPreset { preset } => {
+                let ortho = s.session.camera.orthographic
                 s.active_preset = preset
                 s.session.camera = cad_render.Camera.from_preset(preset, s.session.camera.distance, s.session.camera.target)
+                s.session.camera.orthographic = ortho
                 s.viewport_dirty = true
                 s.status = "View: ${preset_name(preset)}"
             }

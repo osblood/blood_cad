@@ -1,47 +1,50 @@
-# Solid Modeling
+# 3D Solid Modeling, Booleans & Viewport
 
-`lib/cad_kernel` evaluates an ordered parametric feature tree (`CadDocument.features`) into watertight 3D triangle meshes (`PartBody`) and exact mass properties (`MassProps`).
+`lib/cad_kernel` evaluates an ordered parametric feature tree (`CadDocument.features`) into watertight 3D triangle meshes (`PartBody`) and exact mass properties (`MassProps`). Switch the left palette to **Modeling** to create and combine 3D solids interactively.
 
-## Primitives and Sketch-Based Solids
+![Parametric Pipe Flange showing 6x Circular Bolt Pattern and Parametric Variables](img/flange_light.png)
+
+## 3D Primitives & Solid Features
 
 All solid generators emit closed, outward-oriented meshes so signed volume integrals match analytic formulas:
 
-| Feature | Parameters | Analytic Volume Check |
+| Group | Feature | Description |
 |---|---|---|
-| `Box` | `w`, `d`, `h`, `centered` | `w * d * h` |
-| `ChamferBox` | `w`, `d`, `h`, `bevel`, `centered` | Uniform 45-degree beveled vertical corners and top/bottom perimeters |
-| `Cylinder` | `radius`, `height`, `segments`, `centered` | `pi * r^2 * h` |
-| `Sphere` | `radius`, `rings`, `segments` | `(4/3) * pi * r^3` |
-| `Cone` | `radius_bottom`, `radius_top`, `height`, `segments`, `centered` | Frustum or pointed cone (`radius_top = 0`) |
-| `Torus` | `major_radius`, `minor_radius`, `major_segs`, `minor_segs` | `2 * pi^2 * R * r^2` |
-| `SketchExtrude` | `sketch_index`, `depth` | Ear-clipping triangulation handles both convex and concave 2D profiles |
-| `SketchRevolve` | `sketch_index`, `angle_deg`, `segments` | Revolves radial `(r, z)` profile around Z; caps ends when `< 360` deg |
+| **3D Primitives** | `Box`, `ChamferBox` | Rectangular prism (`w * d * h`) and uniform 45-degree beveled chamfer box |
+| | `Cylinder`, `Cone` | Axis-aligned cylinder (`pi * r^2 * h`) and frustum or pointed cone |
+| | `Sphere`, `Torus` | UV sphere (`4/3 * pi * r^3`) and torus (`2 * pi^2 * R * r^2`) |
+| **Solid Features** | `Extrude` (`SketchExtrude`) | Ear-clipped extrusion of convex or concave 2D sketch profiles |
+| | `Revolve` (`SketchRevolve`) | Revolves a radial `(r, z)` sketch profile around Z (capped when `< 360` deg) |
+| | `Loft` | Blends between two consecutive 2D sketches over a specified height |
+| | `Hole` | Drills a cylindrical bore (`diameter`, `depth`, `x`, `y`) through the active solid |
+| | `Shell` | Offsets vertices inward by `thickness` and appends an inverted inner cavity |
+| | `Mirror` | Reflects a target body across `X`, `Y`, or `Z` at `offset` with corrected winding |
 
-## CSG Boolean Operations
+## CSG Booleans & Patterns
 
 `Boolean { op, target_id, tool_id }` combines two earlier feature bodies using a pure-Blood arena-backed Binary Space Partitioning (BSP) tree (`lib/cad_kernel/csg.blood`):
 
-- **`Union` (`A | B`)**: Clips polygons of `A` against `B` and `B` against `A` to remove interior faces, merging the remaining exterior shells.
-- **`Subtract` (`A \ B`)**: Inverts `A`, clips against `B`, removes overlapping volumes, and inverts the combined result to carve cavities, bores, and slots.
-- **`Intersect` (`A & B`)**: Retains only the volume shared by both solids.
+- **Union (`A | B`)**: Clips interior faces and merges both exterior shells into one solid.
+- **Subtract (`A \ B`)**: Carves cavities, bores, and pockets by subtracting the tool body from the target body.
+- **Intersect (`A & B`)**: Retains only the volume shared by both solids.
+- **Linear Pattern**: Duplicates a target solid `count` times along `(dx, dy, dz)`.
+- **Circular Pattern**: Duplicates a target solid `count` times rotated evenly around Z over `angle_deg` (used for the 6-bolt Pipe Flange above and the 12-tooth Spur Gear below).
 
 When a boolean or modifying feature consumes an upstream feature ID, the upstream body is marked consumed so it does not double-count in the final combined mesh or mass properties.
 
-## Transforms, Mirrors, Patterns, and Shelling
+## Parametric Variables & Feature Inspector
 
-| Modifier | Behavior |
-|---|---|
-| `Transform` | Composes `Translate * Rz * Ry * Rx * Scale`; automatically flips triangle winding if scale determinant is negative |
-| `Mirror` | Reflects vertices across `X`, `Y`, or `Z` plane at `offset`, flipping triangle winding to keep outward normals |
-| `LinearPattern` | Duplicates a target solid `count` times with incremental offset `(dx, dy, dz)` |
-| `CircularPattern` | Duplicates a target solid `count` times rotated evenly around the Z axis over `angle_deg` |
-| `Shell` | Offsets vertices inward along averaged vertex normals by `thickness` and appends an inverted inner cavity |
+- **Tree Tab**: Filter features by name or kind, select a feature, toggle suppression (eye icon), or delete it.
+- **Props Tab**: Rename the selected feature, adjust its primary dimension by `-5 mm` / `+5 mm`, reorder it `Up`/`Down` in the feature tree, assign a material color swatch, and inspect exact **Mass & Drawing Info** (Volume via divergence theorem, Surface Area, Bounding Size, and Triangle/Vertex counts).
+- **Params Tab**: View and add named parametric variables (`flange_radius`, `bore_radius`, `teeth`, `pitch_diameter`, etc.) and inspect the live Undo/Redo session history stack.
 
-## Feature Tree Rebuild and Mass Properties
+![Parametric 12-Tooth Spur Gear showing Parametric Variables and Session History](img/gear_light.png)
 
-Calling `CadDocument.rebuild()` solves referenced sketches, evaluates all non-suppressed features sequentially, combines active bodies into a single `TriMesh`, and computes `MassProps`:
+## Display Modes, View Presets, Section Cut & Orbit
 
-- **Volume**: Sum of signed tetrahedron volumes `(1/6) * v0 . (v1 x v2)` across all triangles.
-- **Surface Area**: Sum of triangle areas `(1/2) * |(v1 - v0) x (v2 - v0)|`.
-- **Centroid**: Volume-weighted average of tetrahedron centroids.
-- **Bounding Box**: Tight axis-aligned `Aabb3` enclosing all vertices.
+The document strip and top toolbar provide immediate viewport inspection controls:
+
+- **Five Display Modes**: `Shaded` (smooth 3-point studio Phong), `Edges` (shaded faces + sharp crease lines), `Wire` (full wireframe edge inspection), `Gooch` (cool-to-warm technical illustration shading), and `X-Ray` (translucent depth inspection).
+- **Camera Presets & Projection**: One-click `Iso`, `Top`, `Front`, and `Right` views, `Fit` (`⌘0`) to frame the active solid, and `Ortho` to switch between Perspective and Orthographic projection (preserved across view preset changes).
+- **Section Cut Plane (Z)**: Toggle `Section` in the document strip (or `View -> Enable Section Cut`) and drag the **Plane Z (mm)** slider in the `Props` tab to slice open solids along any Z elevation and inspect internal bores or wall thickness.
+- **Smooth Interactive Orbit & Zoom**: Drag anywhere in the 3D viewport to orbit smoothly using fast interactive LOD and cached crease edges, snapping to full native resolution on mouse release. Scroll the mouse wheel to zoom in or out.

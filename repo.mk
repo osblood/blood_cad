@@ -41,13 +41,15 @@ test-app: ui ## Run hostless PoraUI harness tests for hcad_ui
 	@if [ "$$(uname -s)" = Darwin ]; then $(BLOOD) test --guard ui; \
 	else cd "target/window-$$(sed -n 's/.*toolchain: *"\([^"]*\)".*/\1/p' workspace.blood)" && $(BLOOD) test --guard ui; fi
 
-snap: ui ## Capture headless PNG screenshots of key CAD scenes into target/snaps/
+snap: ui ## Capture headless PNG screenshots of key CAD scenes (Light & Dark) into target/snaps/
 	@mkdir -p target/snaps
+	@for s in part apartment layout flange gear sketch wireframe export_modal new_modal; do \
+	  $(wildcard $(UI_HOME)/bin/ui-run) target/hcad_ui --scene $$s --theme light --size 1280x820 --snap target/snaps/$${s}_light.png || exit 1; \
+	done
 	@for s in empty part apartment layout sketch wireframe flange gear export_modal new_modal; do \
 	  $(wildcard $(UI_HOME)/bin/ui-run) target/hcad_ui --scene $$s --theme dark --size 1280x820 --snap target/snaps/$${s}_dark.png || exit 1; \
 	done
-	@$(wildcard $(UI_HOME)/bin/ui-run) target/hcad_ui --scene part --theme light --size 1280x820 --snap target/snaps/part_light.png
-	@python3 -c 'import pathlib, struct; files = ["target/snaps/empty_dark.png","target/snaps/part_dark.png","target/snaps/apartment_dark.png","target/snaps/layout_dark.png","target/snaps/sketch_dark.png","target/snaps/wireframe_dark.png","target/snaps/flange_dark.png","target/snaps/gear_dark.png","target/snaps/export_modal_dark.png","target/snaps/new_modal_dark.png","target/snaps/part_light.png"]; bad = [f for f in files if not pathlib.Path(f).read_bytes().startswith(b"\x89PNG\r\n\x1a\n") or len(pathlib.Path(f).read_bytes()) <= 2048 or struct.unpack(">II", pathlib.Path(f).read_bytes()[16:24])[0] < 1280]; assert not bad, f"invalid pngs: {bad}"; print(f"OK: verified {len(files)} PNG snapshots in target/snaps/")'
+	@python3 -c 'import pathlib, struct; light = ["part","apartment","layout","flange","gear","sketch","wireframe","export_modal","new_modal"]; dark = ["empty","part","apartment","layout","sketch","wireframe","flange","gear","export_modal","new_modal"]; files = [f"target/snaps/{s}_light.png" for s in light] + [f"target/snaps/{s}_dark.png" for s in dark]; bad = [f for f in files if not pathlib.Path(f).read_bytes().startswith(b"\x89PNG\r\n\x1a\n") or len(pathlib.Path(f).read_bytes()) <= 2048 or struct.unpack(">II", pathlib.Path(f).read_bytes()[16:24])[0] < 1280]; assert not bad, f"invalid pngs: {bad}"; print(f"OK: verified {len(files)} PNG snapshots (9 light + 10 dark) in target/snaps/")'
 
 docs-check: ## Validate manual chapter ordering with hdocs
 	@hdocs check docs/blood_cad_manual

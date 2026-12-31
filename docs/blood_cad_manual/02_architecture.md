@@ -1,42 +1,76 @@
-# Architecture
+# Architecture, Desktop UI & Shortcuts
 
-Blood CAD follows the standard Hero Blood workspace layout: all reusable CAD functionality lives in self-contained libraries under `lib/`, while `app/` contains only the `hcad` binary entry point, CLI dispatch, and PoraUI desktop shell.
+Blood CAD follows the standard Hero Blood workspace layout: all reusable CAD functionality lives in self-contained libraries under `lib/`, while `server/` builds the headless `hcad` binary and `ui/` builds the native GPU `hcad_ui` desktop workbench.
 
 ## Package Dependency Graph
 
-Each library depends only on lower layers, keeping the mathematical kernel independent of UI and operating-system capabilities.
+Each library depends only on lower layers, keeping the mathematical and solid-modeling kernel independent of UI and operating-system capabilities:
 
 ```text
 server (hcad: headless OSchema binary RPC daemon + CLI — zero GUI/GPU deps)
-ui     (hcad_ui: native GPU PoraUI desktop workbench + poraui.capture + ui_debug)
- └── cad_engine  (CadSession, JSON command registry, command-line interpreter)
-      ├── cad_io      (STL, OBJ, DXF, STEP AP214, SVG, .bcad JSON codecs)
-      ├── cad_render  (Orbit Camera, z-buffered RGBA8 rasterizer, PNG, GPU canvas projection)
-      ├── cad_kernel  (Feature Tree, Primitives, Extrude/Revolve, BSP CSG, Patterns, History)
+ui     (hcad_ui: native GPU PoraUI desktop workbench + headless capture + ui_debug)
+ └── cad_engine  (CadSession, JSON command registry, AutoCAD-style command interpreter)
+      ├── cad_io      (STL, OBJ, STEP AP214, 3MF, DXF, SVG, PDF, .bcad JSON codecs)
+      ├── cad_render  (Orbit Camera, z-buffered RGBA8 rasterizer, 2D drafting & Paper-Space)
+      ├── cad_kernel  (Feature Tree, Primitives, Extrude/Revolve/Loft, BSP CSG, Layers, History)
       ├── cad_sketch  (2D Sketch entities, 12 geometric constraints, iterative solver)
       └── cad_math    (Vec2/Vec3/Quat/Mat4, Aabb3, Plane, Ray, TriMesh, MassProps)
 ```
 
-Shared Hero packages (`rpcbin`, `command_line`, `ui_debug_api`, `ui_debug`, `poraui_core`, `poraui_theme`, `poraui`, `poraui_scene`, `poraui_capture`) are mirrored into `lib/` at build time by `lib.mk` from `../blood_lib` and `../poraui`. Libraries owned by `blood_cad` are listed in `lib.own` and tracked directly in Git.
+Shared Hero packages (`rpcbin`, `command_line`, `ui_debug_api`, `ui_debug`, `poraui_core`, `poraui_theme`, `poraui`, `poraui_scene`, `poraui_capture`) are mirrored into `lib/` at build time by `lib.mk`. Libraries owned by `blood_cad` are listed in `lib.own` and tracked directly in Git.
 
-## Core Data Structures and Ownership
+## Desktop UI Layout & Menus
 
-Blood uses zero-reference-counted value ownership (`Vec<T>`, `str`, `@derive(Copy)` numeric types) and forbids implicit recursive deep-cloning traps. Blood CAD applies three architectural conventions throughout:
+The native PoraUI workbench (`ui/window.blood`, `ui/menus.blood`) is structured into six zones:
 
-1. **Flat Indexed Geometry (`TriMesh`)**: Meshes store flat `verts: Vec<Vec3>` and `tris: Vec<TriIdx>` arrays rather than pointer graphs. Transformations, normal flips, bounding-box scans, and divergence-theorem mass calculations iterate linearly with zero pointer chasing.
-2. **Arena-Backed BSP Trees (`BspTree`)**: The CSG boolean engine in `lib/cad_kernel/csg.blood` allocates split nodes in a flat `Vec<BspNode>` referenced by `Option<u64>` indices, eliminating recursive enum deep-cloning during tree inversion and clipping.
-3. **Immutable Rebuild Snapshots (`DocHistory`)**: Parametric `CadDocument` values are lightweight JSON-serializable recipes (sketches plus ordered feature descriptors). Undo and redo store compact `CadDocument` snapshots instead of duplicated triangle meshes, rebuilding geometry on demand.
+1. **Top Menu Bar & Action Toolbar**: Native `File | Edit | Model | View` popover menus (with macOS traffic-light spacer), quick action buttons (`New`, `File`, `Export`, `Plot PDF`, `Cmd`, `Undo`, `Redo`), view presets (`Iso`, `Top`, `Front`, `Right`, `Ortho`, `Fit`), and the Light/Dark theme toggle.
+2. **Document & Display Strip**: Sample/document tabs (`Bracket`, `Apartment`, `Flange`, `L-Sketch`, `Gear`, `Empty`), all five 3D display mode toggles (`Shaded`, `Edges`, `Wire`, `Gooch`, `X-Ray`), the `Section` plane toggle, and the active units badge.
+3. **Left Tool Palette**: Switchable between **Drafting** (`Draw (2D)`, `Hatch, Dim & Table`, `Modify (2D)`) and **Modeling** (`3D Primitives`, `Solid Features`, `Boolean & Pattern`).
+4. **Center Viewport & Command Bar**: Full-resolution GPU-uploaded z-buffered 3D/2D/Paper-Space viewport with HUD status chips, clickable AutoCAD `[Keyword]` chips, and the interactive command line.
+5. **Right Inspector**: Four tabs — `Tree` (filterable 2D entities, blocks, sketches, and 3D features), `Layers` (CAD Layer Manager), `Props` (live selection properties, color picker, section Z slider, and mass properties), and `Params` (parametric variables and session undo/redo history).
+6. **Bottom Precision Status Bar**: Model/Paper-Space layout tabs (`Model`, `A1 Plan`, `Part Sheet`), live status readout, space badge (`MODEL`/`PAPER`), and drafting precision toggles (`GRID`, `SNAP`, `ORTHO`, `POLAR`, `OSNAP`).
 
-## Dual Viewport Rendering Pipeline
+### Desktop Menu Reference
 
-The 3D viewport shares one projection and shading model (`cad_render`) across three execution environments:
+| Menu | Actions |
+|---|---|
+| **File** | `New Document…` (`⌘N`), `Open / Save File…` (`⌘O`), `Export Model…` (`⌘E`), `Plot PDF Sheet…` (`⌘P`) |
+| **Edit** | `Undo` (`⌘Z`), `Redo` (`⇧⌘Z`), `Command Palette…` (`⌘K`), `OSNAP Settings…` (`F3`) |
+| **Model** | `Add Box`, `Add Cylinder`, `Add Sphere`, `Add Cone`, `Add Torus`, `Boolean Union`, `Boolean Subtract`, `Boolean Intersect`, `Extrude Last Sketch`, `Solve Active Sketch` |
+| **View** | `Isometric`, `Top`, `Front`, `Right`, `Zoom Extents (Fit)` (`⌘0`), `Zoom In` (`⌘+`), `Zoom Out` (`⌘−`), `Perspective/Orthographic`, `Section Cut`, `Show/Hide Grid`, `Light/Dark Appearance` |
 
-| Mode | Renderer Path | Where Used |
-|---|---|---|
-| Live Desktop Window (`hcad`, `hcad --debug`) | Software z-buffered RGBA8 rasterizer uploaded via `ui_debug.Wish.images` (`sh.upload_image`) | Interactive desktop sessions with exact per-pixel depth sorting |
-| Headless Capture (`hcad --scene ... --snap`) | Painter-sorted GPU vector triangles and lines via `ui.View.canvas_static` (`ui.canvas.Ctx`) | Deterministic PoraUI desktop screenshots and harness tests |
-| Headless CLI (`hcad render`) | Software z-buffered RGBA8 rasterizer encoded via Blood's `image.png_encode` | Batch thumbnailing, CI visual diffs, and agent previews |
+## Keyboard Shortcuts & Viewport Controls
 
-## Capabilities and Purity
+Shortcuts are declared in `ui/menus.blood` and automatically suppressed while a modal dialog, menu popover, or Command Palette is open:
 
-None of `cad_math`, `cad_sketch`, `cad_kernel`, `cad_render`, `cad_io`, or `cad_engine` declare FFI or filesystem capabilities. All host I/O (`std.sys.Fs`, `std.sys.Stdio`, `ui.WindowHost`) is isolated inside `app/`, making every library 100% deterministic and testable without mocks or disk access.
+| Shortcut / Input | Action |
+|---|---|
+| `⌘N` | Open New Document modal |
+| `⌘O` | Open / Save File dialog (`.bcad` / `.dxf`) |
+| `⌘E` | Open Export 3D Model / Plot modal |
+| `⌘P` | Quick Plot PDF Sheet |
+| `⌘Z` / `⇧⌘Z` | Undo / Redo parametric edit |
+| `⌘K` | Open searchable Command Palette |
+| `⌘0` | Zoom Extents (`Fit`) |
+| `⌘+` / `⌘=` and `⌘−` | Zoom In / Zoom Out |
+| `F3` | Open Object Snap (`OSNAP`) Settings modal |
+| `F8` | Toggle `ORTHO` 2D drafting mode |
+| `Escape` | Close active modal, menu popover, or Command Palette |
+| **Mouse Drag** on viewport | Smooth 3D camera orbit (or 2D pan in Drafting view) |
+| **Mouse Wheel** on viewport | Zoom in / out around target |
+
+## Light & Dark Theme Persistence
+
+Blood CAD defaults to a crisp Light engineering theme and lets you switch between Light and Dark appearance at any time via the top-right `Dark` / `Light` button or `View -> Light/Dark Appearance`.
+
+The chosen appearance is saved atomically to `$PATH_VAR/studio_theme.txt` (defaulting to `~/hero/var/studio_theme.txt` when `PATH_VAR` is unset) containing either `light` or `dark`. On startup, `hcad_ui` reads this preference so your appearance persists across sessions and shares the same setting with other Hero Studio apps.
+
+![Blood CAD Dark Appearance showing the Mounting Bracket in Dark Mode](img/part_dark.png)
+
+## Viewport Rendering Pipeline & Performance
+
+All three execution environments share the same `cad_render` projection and shading model:
+
+- **Live Desktop Window (`hcad_ui`)**: Renders the z-buffered RGBA8 software viewport and uploads it to the GPU via `ui_debug.Wish.images`. During interactive mouse-drag orbiting (`OrbitStart` -> `Orbit` -> `OrbitEnd`), `hcad_ui` uses a fast interactive LOD (capped at `360px` wide with backface culling and cached crease edges), snapping back to full native resolution on mouse release.
+- **Headless Capture (`hcad_ui --scene ... --snap`)**: Uploads the full-resolution z-buffered viewport texture to a headless Blood GPU surface and reads back straight RGBA pixels to write deterministic `1280x820` PNG snapshots.
+- **Headless CLI (`hcad render`)**: Renders directly to RGBA8 and encodes PNG via Blood's first-party `image` package with zero windowing dependencies.

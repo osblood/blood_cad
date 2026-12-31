@@ -1,5 +1,10 @@
-/// Hostless PoraUI harness tests for `hcad_ui` covering 3D modeling, 2D drafting, layers, OSNAP, paper layouts, and modals.
+/// Hostless PoraUI harness tests for `hcad_ui` covering 3D modeling, 2D drafting, menus, orbit, display modes, section cut, layers, params, OSNAP, paper layouts, theme switching, command palette, and modals.
 namespace hcad_ui
+
+priv fn dispatch(mut m: Model, msg: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    ui.App.on(mut m, msg, mut cmds)
+}
 
 test "PoraUI workbench harness: 3D primitives, CSG subtract, undo/redo, and accessible labels" {
     let model = scene("empty", true)
@@ -100,17 +105,296 @@ test "PoraUI workbench harness: New Document, Plot PDF Export modal, views, and 
     assert h.model.session.doc.draft_entities.len() == before_2d + 1
 }
 
-test "desktop menu bar opens File popover and launches New Document modal" {
-    let model = scene("part", true)
+test "desktop menu bar: File, Edit, Model, and View menus plus F3/F8 shortcuts" {
+    let model = scene("empty", true)
     let h = poraui.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, false)
     h.redraw()
 
+    // File -> New Document
     assert h.click("root/page/shell/topbar/menus/menu_File")
     let _ = h.settle(30)
     assert h.model.menu == .Some(0)
-
     assert h.click("root/menu_open/place/panel/items/item_0/hit")
     let _ = h.settle(30)
     assert h.model.menu.is_none()
     assert h.model.active_modal == .NewDoc
+    assert h.click("root/modal_new/place/panel/new_actions/new_cancel/action")
+    let _ = h.settle(30)
+    assert h.model.active_modal == .None
+
+    // Model -> Add Box (item 0), Add Cylinder (item 1), Boolean Union (item 6)
+    assert h.click("root/page/shell/topbar/menus/menu_Model")
+    let _ = h.settle(30)
+    assert h.model.menu == .Some(2)
+    assert h.click("root/menu_open/place/panel/items/item_0/hit")
+    let _ = h.settle(30)
+    assert h.model.session.doc.features.len() == 1
+
+    assert h.click("root/page/shell/topbar/menus/menu_Model")
+    let _ = h.settle(30)
+    assert h.click("root/menu_open/place/panel/items/item_1/hit")
+    let _ = h.settle(30)
+    assert h.model.session.doc.features.len() == 2
+
+    assert h.click("root/page/shell/topbar/menus/menu_Model")
+    let _ = h.settle(30)
+    assert h.click("root/menu_open/place/panel/items/item_6/hit")
+    let _ = h.settle(30)
+    assert h.model.session.doc.features.len() == 3
+
+    // View -> Toggle Orthographic (item 9), Toggle Section Cut (item 10), Toggle Appearance (item 13)
+    assert !h.model.session.camera.orthographic
+    assert h.click("root/page/shell/topbar/menus/menu_View")
+    let _ = h.settle(30)
+    assert h.click("root/menu_open/place/panel/items/item_9/hit")
+    let _ = h.settle(30)
+    assert h.model.session.camera.orthographic
+
+    assert !h.model.section_enabled
+    assert h.click("root/page/shell/topbar/menus/menu_View")
+    let _ = h.settle(30)
+    assert h.click("root/menu_open/place/panel/items/item_10/hit")
+    let _ = h.settle(30)
+    assert h.model.section_enabled
+
+    assert h.model.dark
+    assert h.click("root/page/shell/topbar/menus/menu_View")
+    let _ = h.settle(30)
+    assert h.click("root/menu_open/place/panel/items/item_13/hit")
+    let _ = h.settle(30)
+    assert !h.model.dark
+
+    // F8 toggles ORTHO drafting, F3 opens OSNAP Settings modal
+    assert !h.model.ortho_draft
+    h.key(.F { n: 8 })
+    h.redraw()
+    assert h.model.ortho_draft
+
+    h.key(.F { n: 3 })
+    let _ = h.settle(30)
+    assert h.model.active_modal == .OsnapSettings
+}
+
+test "3D orbit start/move/end, cached edge coherence, zoom, and view presets preserving ortho" {
+    let model = scene("empty", false)
+    let h = poraui.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, false)
+    h.redraw()
+
+    // Add a single Box (12 triangles)
+    assert h.click("root/page/shell/workspace/left_palette/tool_scroll/grp_prim/viewport/body/prim_grid/pr1/btn_box/action")
+    h.redraw()
+    assert h.model.session.rebuild.props.tri_count == 12
+
+    // Orbit start populates cached edges & enables fast orbit LOD
+    let yaw0 = h.model.session.camera.yaw_deg
+    let pitch0 = h.model.session.camera.pitch_deg
+    dispatch(mut h.model, .OrbitStart)
+    assert h.model.orbiting
+    assert !h.model.cached_edges.is_empty()
+    let sig0 = h.model.cached_edges_sig
+
+    // Orbit move rotates camera & marks viewport dirty
+    h.model.viewport_dirty = false
+    dispatch(mut h.model, .Orbit { dyaw: 18.0, dpitch: -8.0 })
+    assert h.model.orbiting
+    assert h.model.viewport_dirty
+    assert std.f64.abs(h.model.session.camera.yaw_deg - yaw0) > 1.0
+    assert std.f64.abs(h.model.session.camera.pitch_deg - pitch0) > 1.0
+
+    // Orbit end restores full-resolution flag
+    h.model.viewport_dirty = false
+    dispatch(mut h.model, .OrbitEnd)
+    assert !h.model.orbiting
+    assert h.model.viewport_dirty
+
+    // Adjusting box dimension keeps 12 tris but invalidates cached_edges_sig
+    h.model.session.selected_feature = .Some(h.model.session.doc.features[0].id)
+    dispatch(mut h.model, .AdjustSelected { delta: 10.0 })
+    h.model.ensure_cached_edges()
+    assert h.model.session.rebuild.props.tri_count == 12
+    assert std.f64.abs(h.model.cached_edges_sig - sig0) > 1.0
+
+    // Enable Orthographic and verify View presets preserve orthographic mode
+    assert h.click("root/page/shell/topbar/main_tb/v_ortho")
+    h.redraw()
+    assert h.model.session.camera.orthographic
+
+    assert h.click("root/page/shell/topbar/main_tb/v_top")
+    h.redraw()
+    assert h.model.active_preset == .Top
+    assert h.model.session.camera.orthographic
+
+    assert h.click("root/page/shell/topbar/main_tb/v_front")
+    h.redraw()
+    assert h.model.active_preset == .Front
+    assert h.model.session.camera.orthographic
+
+    assert h.click("root/page/shell/topbar/main_tb/v_right")
+    h.redraw()
+    assert h.model.active_preset == .Right
+    assert h.model.session.camera.orthographic
+
+    // Zoom in and FitView
+    let d0 = h.model.session.camera.distance
+    dispatch(mut h.model, .Zoom { factor: 0.80 })
+    assert h.model.session.camera.distance < d0
+    assert h.click("root/page/shell/topbar/main_tb/v_fit/action")
+    h.redraw()
+    assert h.model.status.contains("Zoom Extents")
+}
+
+test "all 5 display modes (Shaded, Edges, Wireframe, Gooch, X-Ray) and Section Cut" {
+    let model = scene("part", false)
+    let h = poraui.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, false)
+    h.redraw()
+
+    assert h.click("root/page/shell/doc_strip/m_shaded")
+    h.redraw()
+    assert h.model.session.display_mode == .Shaded
+
+    assert h.click("root/page/shell/doc_strip/m_edges")
+    h.redraw()
+    assert h.model.session.display_mode == .ShadedEdges
+
+    assert h.click("root/page/shell/doc_strip/m_wire")
+    h.redraw()
+    assert h.model.session.display_mode == .Wireframe
+
+    assert h.click("root/page/shell/doc_strip/m_gooch")
+    h.redraw()
+    assert h.model.session.display_mode == .Gooch
+
+    assert h.click("root/page/shell/doc_strip/m_xray")
+    h.redraw()
+    assert h.model.session.display_mode == .XRay
+
+    // Section cut toggle + Z plane adjustment
+    assert !h.model.section_enabled
+    assert h.click("root/page/shell/doc_strip/m_cut")
+    h.redraw()
+    assert h.model.section_enabled
+    dispatch(mut h.model, .SetSectionZ { z: 12.0 })
+    h.redraw()
+    assert h.model.section_z == 12.0
+    assert h.find("root/page/shell/workspace/center_col/vp_stack/vp_hud/hud_sec").is_some()
+}
+
+test "Layer Manager: add, activate, visibility, freeze, lock, plot, linetype, and lineweight" {
+    let model = scene("apartment", false)
+    let h = poraui.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, false)
+    h.redraw()
+    assert h.model.insp_tab == 1
+    let n0 = h.model.session.doc.layers.len()
+    assert n0 >= 6
+
+    // Add new layer "DETAILS"
+    assert h.click("root/page/shell/workspace/right_inspector/add_lay_row/add_lay_btn/action")
+    h.redraw()
+    assert h.model.session.doc.layers.len() == n0 + 1
+
+    // Toggle layer 0 On/Off, Freeze, Lock, Plot, Linetype, Lineweight
+    let on0 = h.model.session.doc.layers[0].on
+    assert h.click("root/page/shell/workspace/right_inspector/layers_scroll/lay_0/lr1/on/action")
+    h.redraw()
+    assert h.model.session.doc.layers[0].on == !on0
+
+    assert !h.model.session.doc.layers[0].frozen
+    assert h.click("root/page/shell/workspace/right_inspector/layers_scroll/lay_0/lr2/frz")
+    h.redraw()
+    assert h.model.session.doc.layers[0].frozen
+
+    assert !h.model.session.doc.layers[0].locked
+    assert h.click("root/page/shell/workspace/right_inspector/layers_scroll/lay_0/lr2/lck")
+    h.redraw()
+    assert h.model.session.doc.layers[0].locked
+
+    let plt0 = h.model.session.doc.layers[0].plot
+    assert h.click("root/page/shell/workspace/right_inspector/layers_scroll/lay_0/lr2/plt")
+    h.redraw()
+    assert h.model.session.doc.layers[0].plot == !plt0
+
+    let lw0 = h.model.session.doc.layers[0].lineweight_mm
+    assert h.click("root/page/shell/workspace/right_inspector/layers_scroll/lay_0/lr2/lw/action")
+    h.redraw()
+    assert h.model.session.doc.layers[0].lineweight_mm != lw0
+}
+
+test "Parametric Variables, Light/Dark theme switching, Command Palette, and File Dialog orders" {
+    let model = scene("gear", false)
+    let h = poraui.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, false)
+    h.redraw()
+    assert h.model.insp_tab == 3
+    let p0 = h.model.session.doc.params.len()
+    assert p0 == 4
+
+    // Add a parametric variable
+    h.model.param_name = "clearance"
+    h.model.param_val = "0.5"
+    h.redraw()
+    assert h.click("root/page/shell/workspace/right_inspector/params_scroll/param_card/p_val_row/p_add_btn/action")
+    h.redraw()
+    assert h.model.session.doc.params.len() == p0 + 1
+
+    // Toggle Light -> Dark -> Light via toolbar button
+    assert !h.model.dark
+    assert h.speak("root/page/shell/topbar/btn_theme/action").contains("Dark")
+    assert h.click("root/page/shell/topbar/btn_theme/action")
+    h.redraw()
+    assert h.model.dark
+    assert h.speak("root/page/shell/topbar/btn_theme/action").contains("Light")
+    assert h.click("root/page/shell/topbar/btn_theme/action")
+    h.redraw()
+    assert !h.model.dark
+
+    // Open Command Palette via toolbar button
+    assert !h.model.cmd_palette.overlay.open
+    assert h.click("root/page/shell/topbar/main_tb/tb_cmd/action")
+    let _ = h.settle(30)
+    assert h.model.cmd_palette.overlay.open
+    h.key(.Escape)
+    let _ = h.settle(30)
+    assert !h.model.cmd_palette.overlay.open
+
+    // Open File Dialog and queue Save + Open orders
+    assert h.click("root/page/shell/topbar/main_tb/tb_file/action")
+    let _ = h.settle(30)
+    assert h.model.active_modal == .FileDialog
+    assert h.click("root/modal_file/place/panel/file_actions/file_save/action")
+    let _ = h.settle(30)
+    assert h.model.active_modal == .None
+    assert h.model.orders.len() == 1
+
+    assert h.click("root/page/shell/topbar/main_tb/tb_file/action")
+    let _ = h.settle(30)
+    assert h.click("root/modal_file/place/panel/file_actions/file_open/action")
+    let _ = h.settle(30)
+    assert h.model.orders.len() == 2
+}
+
+test "3D Solid Features: Extrude, Revolve, Loft, Hole, Shell, Mirror, Linear & Circular Patterns" {
+    let model = scene("empty", false)
+    let h = poraui.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, false)
+    h.redraw()
+
+    assert h.click("root/page/shell/workspace/left_palette/tool_scroll/grp_prim/viewport/body/prim_grid/pr1/btn_box/action")
+    h.redraw()
+    assert h.click("root/page/shell/workspace/left_palette/tool_scroll/grp_solid/viewport/body/sol_grid/sr2/btn_hole/action")
+    h.redraw()
+    assert h.click("root/page/shell/workspace/left_palette/tool_scroll/grp_solid/viewport/body/sol_grid/sr3/btn_mir/action")
+    h.redraw()
+    assert h.click("root/page/shell/workspace/left_palette/tool_scroll/grp_bool/viewport/body/bool_grid/br2/btn_lpat/action")
+    h.redraw()
+    assert h.click("root/page/shell/workspace/left_palette/tool_scroll/grp_solid/viewport/body/sol_grid/sr1/btn_ext/action")
+    h.redraw()
+    assert h.click("root/page/shell/workspace/left_palette/tool_scroll/grp_solid/viewport/body/sol_grid/sr1/btn_rev/action")
+    h.redraw()
+    assert h.click("root/page/shell/workspace/left_palette/tool_scroll/grp_solid/viewport/body/sol_grid/sr2/btn_loft/action")
+    h.redraw()
+    assert h.click("root/page/shell/workspace/left_palette/tool_scroll/grp_solid/viewport/body/sol_grid/sr3/btn_shell/action")
+    h.redraw()
+    assert h.click("root/page/shell/workspace/left_palette/tool_scroll/grp_bool/viewport/body/bool_grid/br3/btn_cpat/action")
+    h.redraw()
+
+    assert h.model.session.doc.features.len() >= 9
+    assert h.model.session.rebuild.props.tri_count > 100
 }

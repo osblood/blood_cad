@@ -1,34 +1,37 @@
 # Development and Testing
 
-Blood CAD validates its geometry kernel, file codecs, command engine, and desktop UI through four complementary verification layers driven from the repository `Makefile`.
+Blood CAD validates its geometry kernel, file codecs, command engine, OSchema RPC daemon, and native desktop UI through four complementary verification layers driven from `Makefile` and `repo.mk`.
 
 ## Standard Make Targets
 
 | Target | Command Executed | Purpose |
 |---|---|---|
 | `make libs` | Mirrors shared packages from `../blood_lib` and `../poraui` | Prepares `lib/` before any `blood` command |
-| `make check` | `blood --all-errors check`, `blood lint`, `blood test --guard` | Full type, ownership, lint, and unit/harness test gate |
-| `make build` | `build_window.py hcad.main target/hcad` | Builds the native GPU desktop and CLI binary |
-| `make install` | Atomic copy of `target/hcad` to `~/hero/bin/hcad` | Installs `hcad` on `$PATH` |
-| `make snap` | Runs `hcad --scene ... --snap` across 5 scenes in dark/light | Captures and validates headless PNG snapshots in `target/snaps/` |
+| `make run` | `make install`, restarts `hcad`, launches `hcad_ui` | Full local dev loop for backend + desktop UI |
+| `make ui` / `make ui-run` | `build_window.py hcad_ui.main target/hcad_ui` | Build or launch the native GPU desktop window |
+| `make test-libs` | `blood test --guard` across all `lib.own` libraries | Runs all 24 geometry, sketch, CSG, render, I/O, and engine unit tests |
+| `make test-server` | `make gen && blood test --guard server` | Runs OSchema RPC and headless CLI tests for `hcad` |
+| `make test-app` | `make ui && blood test --guard ui` | Runs all hostless PoraUI harness tests in `ui/hcad_ui_tests.blood` |
+| `make snap` | Captures 9 Light + 10 Dark `1280x820` PNGs in `target/snaps/` | Headless GPU visual regression snapshots with header/dimension checks |
 | `make docs-check` | `hdocs check docs/blood_cad_manual` | Verifies chapter discovery and reading order |
-| `make docs-build` | `hdocs build docs/blood_cad_manual --strict` | Compiles PDF and ebook outputs with strict link checks |
+| `make docs-build` | `hdocs build docs/blood_cad_manual --strict` | Compiles PDF and ebook outputs with strict link and image checks |
 
-## Unit Tests (`lib/*/*_tests.blood`)
+## Library & Server Unit Tests
 
-Every library under `lib/` ships colocated unit tests that run with `blood test --guard`:
+Every library listed in `lib.own` ships colocated unit tests (`lib/*/*_tests.blood`):
 
 - **`cad_math`**: Vector/matrix/quaternion identities, Möller–Trumbore ray-triangle hit/miss tests, and analytic volume/area/centroid checks on unit and transformed cubes.
 - **`cad_sketch`**: Solver convergence checks on constrained rectangles, perpendicular right triangles, parallel lines, equal lengths, circle radii, and tangent line-to-circle constraints.
 - **`cad_kernel`**: Analytic volume verification for Box, Cylinder, Sphere, Cone, Torus, concave L-profile extrusion, Pappus-theorem solid of revolution, CSG `Union`/`Subtract`/`Intersect`, patterns, mirrors, sample parts, and Undo/Redo history.
-- **`cad_render`**: Camera preset/orbit/zoom/fit tests, software z-buffered shading pixel verification, valid PNG header checks, and GPU canvas projection output.
-- **`cad_io`**: Full round-trip tests for Binary STL, ASCII STL, Wavefront OBJ, DXF sketches, STEP AP214 header/entity validation, SVG output, and `.bcad` JSON serialization.
+- **`cad_render`**: Camera preset/orbit/zoom/fit tests, software z-buffered shading pixel verification, valid PNG header checks, and 2D/Paper-Space rendering.
+- **`cad_io`**: Full round-trip tests for Binary STL, ASCII STL, Wavefront OBJ, DXF sketches, STEP AP214, 3MF, SVG, Vector PDF, and `.bcad` JSON serialization.
 - **`cad_engine`**: Command catalog verification, multi-line CAD script execution, JSON command dispatch, and sketch-to-extrude workflows.
+- **`server/` (`hcad`)**: End-to-end OSchema binary RPC dispatch across `document`, `model`, `export`, and `system` domains plus CLI argument parsing.
 
-## Hostless UI Harness and Headless Snapshots
+## Hostless UI Harness & Visual Snapshots (`ui/`)
 
-The desktop workbench in `app/` is tested without a physical display in two ways:
+The desktop workbench in `ui/` is tested without a physical display across three layers:
 
-1. **Hostless PoraUI Harness (`app/hcad_tests.blood`)**: Drives `poraui.scene.Harness` across empty and populated scenes—clicking toolbar primitives, applying CSG booleans, switching views (`Top`, `Wire`, `X-Ray`), toggling Light/Dark themes, running command-line text, and exercising Undo/Redo—asserting both `Model` state and `h.speak(...)` accessibility text.
-2. **Headless Capture (`make snap`)**: Renders deterministic `1280x820` PNG screenshots of the `empty`, `part`, `sketch`, `wireframe`, and `flange` scenes into `target/snaps/` and validates PNG headers, byte lengths, and image dimensions.
-3. **Live Window Debugging (`hcad --debug`)**: Exposes the running window over the `ui_debug` socket for interactive inspection, click/type automation, and layout checks via `blood-ui-mcp`.
+1. **Hostless PoraUI Harness (`ui/hcad_ui_tests.blood`)**: Drives `poraui.scene.Harness` across 9 test suites covering 3D primitives, solid features (`Extrude`, `Revolve`, `Loft`, `Hole`, `Shell`, `Mirror`, `LinearPattern`, `CircularPattern`), CSG booleans, desktop menus (`File | Edit | Model | View`) and `F3`/`F8` shortcuts, 3D orbit start/move/end and cached crease-edge invalidation, all 5 display modes (`Shaded`, `Edges`, `Wireframe`, `Gooch`, `X-Ray`), Section Cut, Layer Manager controls, Parametric Variables, Paper-Space layouts, OSNAP/New/File/Export modals, Command Palette, and Light/Dark theme switching.
+2. **Headless GPU Capture (`make snap`)**: Renders deterministic `1280x820` PNG screenshots of 9 Light-mode scenes (`part`, `apartment`, `layout`, `flange`, `gear`, `sketch`, `wireframe`, `export_modal`, `new_modal`) and 10 Dark-mode scenes into `target/snaps/` and validates PNG headers, byte lengths, and dimensions.
+3. **Live Window Debugging (`hcad_ui --debug`)**: Exposes the running window over the `ui_debug` socket for interactive inspection, click/type automation, and layout checks via `blood-ui-mcp`.

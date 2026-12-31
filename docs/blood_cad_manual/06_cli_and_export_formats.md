@@ -1,25 +1,21 @@
-# CLI, Desktop Workbench, and Export Formats
+# CLI, Command Palette & Export Formats
 
-`hcad` provides the headless binary RPC server and complete CLI, while `hcad_ui` provides the native GPU PoraUI desktop workbench with both **2D Drafting** (Draw, Hatch, Blocks, Modify, Dimensions, Leaders, Schedule Tables, CAD Layers, Precision Status Bar `GRID`/`SNAP`/`ORTHO`/`POLAR`/`OSNAP`, and Paper-Space Layouts with Plot to PDF) and **3D Parametric Modeling** (Primitives, Sketches, Extrude, Revolve, Loft, Hole, CSG Booleans, Section Plane Cut, Mass Properties, and Parametric Variables).
+Blood CAD exposes the same modeling and export capabilities across the desktop **Export / Plot PDF** modal, the searchable **Command Palette** (`⌘K`), the interactive command bar, and the headless `hcad` CLI.
 
-## CLI Subcommands
+![Export 3D Model and Plot PDF Sheet Modal with Live Mass and Bounding-Box Preview](img/export_modal_light.png)
 
-| Command | Purpose |
-|---|---|
-| `hcad_ui` | Open the native GPU 3D CAD PoraUI desktop window |
-| `hcad --server [NAME]` | Run the headless OSchema binary RPC daemon on `rpc_bin.sock` |
-| `hcad info <file>` | Inspect a `.bcad`, `.stl`, `.obj`, or `.dxf` file (features, triangles, bounds, volume, area) |
-| `hcad new <out.bcad> [--sample NAME]` | Create an empty or sample (`bracket`, `apartment`, `flange`, `sketch`, `gear`) parametric project |
-| `hcad build <in.bcad> [--out FILE]` | Rebuild the parametric feature tree, report errors/mass properties, and optionally export |
-| `hcad export <in.bcad> <out> [OPTS]` | Export to `.stl` (binary or `--ascii`), `.obj`, `.step`/`.stp`, `.3mf`, `.dxf`, `.svg`, or `.pdf` |
-| `hcad render <in.bcad> <out.png> [OPTS]` | Render a software-rasterized 3D preview PNG (`--width`, `--height`, `--view`, `--mode`, `--theme`) |
-| `hcad measure <file> [--json]` | Output volume, surface area, centroid, dimensions, and triangle count |
-| `hcad run [OPTS]` | Execute `--cmd` / `--script` commands headlessly, then `--save`, `--export`, and/or `--render` |
-| `hcad commands [--json]` | Print every registered engine command and its JSON parameter schema |
+## Exporting & Plotting from the Desktop Workbench
 
-## Interactive Command-Line Syntax
+- **Export Model (`⌘E`)**: Opens the Export / Plot dialog supporting all 8 output formats (`STL`, `OBJ`, `STEP`, `3MF`, `DXF`, `SVG`, `PDF`, `PNG`) with a live triangle, 2D entity, solid volume, and bounding-box preview.
+- **Quick Plot PDF (`⌘P`)**: Opens the dialog directly on the `PDF` tab with `.pdf` path autofill, plotting either the active Paper-Space sheet (`A1 Plan (1:50)` / `Part Sheet (1:1)`) or the current model view.
+- **STL & PNG Options**: Toggle **Write ASCII STL** (instead of compact binary STL) when exporting STL, or toggle **Render PNG with Light engineering theme** when exporting a `1024x768` PNG preview.
+- **Open / Save Project (`⌘O`)**: Save the complete parametric document (sketches, 3D features, layers, 2D drafting entities, blocks, and variables) as `.bcad` JSON, or open `.bcad` projects and import `.dxf` 2D sketches from disk.
 
-Both the bottom command bar in the desktop UI and `hcad run --cmd` / `--script` accept either JSON payloads (`feature.box {"w":40,"d":30,"h":12}`) or concise CADCraft-style commands:
+## Command Palette & Command Bar
+
+Press **`⌘K`** (or click **Cmd** / **Palette**) to open the searchable Command Palette listing every command registered in `cad_engine.list_commands()`.
+
+Both the bottom command bar in `hcad_ui` and `hcad run --cmd` / `--script` accept either JSON payloads (`feature.box {"w":40,"d":30,"h":12}`) or concise CADCraft / AutoCAD-style commands:
 
 ```text
 # Build a drilled mounting plate
@@ -31,11 +27,26 @@ mode edges
 measure
 ```
 
+## Headless CLI Subcommands (`hcad`)
+
+| Command | Purpose |
+|---|---|
+| `hcad_ui` | Launch the native GPU PoraUI desktop CAD workbench |
+| `hcad --server [NAME]` | Run the headless OSchema binary RPC daemon on `rpc_bin.sock` |
+| `hcad info <file>` | Inspect a `.bcad`, `.stl`, `.obj`, or `.dxf` file (features, triangles, bounds, volume, area) |
+| `hcad new <out.bcad> [--sample NAME]` | Create an empty or sample (`bracket`, `apartment`, `flange`, `sketch`, `gear`) parametric project |
+| `hcad build <in.bcad> [--out FILE]` | Rebuild the parametric feature tree, report errors/mass properties, and optionally export |
+| `hcad export <in.bcad> <out> [OPTS]` | Export to `.stl` (binary or `--ascii`), `.obj`, `.step`/`.stp`, `.3mf`, `.dxf`, `.svg`, or `.pdf` |
+| `hcad render <in.bcad> <out.png> [OPTS]` | Render a software-rasterized 3D preview PNG (`--width`, `--height`, `--view`, `--mode`, `--theme`) |
+| `hcad measure <file> [--json]` | Output volume, surface area, centroid, dimensions, and triangle count |
+| `hcad run [OPTS]` | Execute `--cmd` / `--script` commands headlessly, then `--save`, `--export`, and/or `--render` |
+| `hcad commands [--json]` | Print every registered engine command and its JSON parameter schema |
+
 ## Supported File Formats (`lib/cad_io`)
 
 | Format | Extension | Direction | Notes |
 |---|---|---|---|
-| Blood CAD Project | `.bcad`, `.json` | Read & Write | Pretty-printed JSON serialization of `CadDocument` (sketches + feature tree) |
+| Blood CAD Project | `.bcad`, `.json` | Read & Write | Pretty-printed JSON serialization of `CadDocument` (sketches, 3D features, 2D layers & entities) |
 | Binary STL | `.stl` | Read & Write | Standard 80-byte header + `u32` count + 50-byte little-endian `f32` triangle records |
 | ASCII STL | `.stl` (`--ascii`) | Read & Write | Auto-detected on read; human-readable `solid ... endsolid` format |
 | Wavefront OBJ | `.obj` | Read & Write | Exports vertices, face normals, and triangle indices; imports triangles and N-gon fans |

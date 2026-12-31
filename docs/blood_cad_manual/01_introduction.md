@@ -1,44 +1,60 @@
 # Introduction
 
-Blood CAD (`hcad`) is a native parametric 2D and 3D computer-aided design application written in Blood (`0.0.28`), inspired by CADCraft and built on the PoraUI (BloodHeroUI) GPU desktop toolkit. It ships as a single native binary providing both an interactive desktop CAD workbench and a scriptable headless CLI.
+Blood CAD (`hcad` / `hcad_ui`) is a native parametric 2D and 3D computer-aided design application and headless binary RPC service written in **Blood** (`0.0.28`), inspired by CADCraft and built on **PoraUI (BloodHeroUI)**. It combines an architectural 2D drafting environment (layers, hatches, blocks, dimensions, OSNAP, and Paper-Space PDF plotting) with a parametric 3D solid modeling kernel (sketches, extrusions, revolutions, lofts, CSG booleans, patterns, and section cuts).
 
-## Design Goals
-
-Blood CAD separates geometric computation, parametric history, software rendering, file codecs, and command execution into six standalone Blood libraries under `lib/`. The desktop interface and CLI sit cleanly on top of those libraries so every modeling action is reproducible from the GUI, a terminal script, or an automated agent.
-
-| Capability | Library / Entry | Summary |
-|---|---|---|
-| 3D Math & Mass Properties | `lib/cad_math` | Vectors, quaternions, 4x4 transforms, rays, indexed meshes, exact volume/area/centroid |
-| 2D Parametric Sketching | `lib/cad_sketch` | Points, lines, circles, arcs, polygons, 12 constraint types, iterative solver |
-| 3D Solid Modeling Kernel | `lib/cad_kernel` | Primitives, concave extrude, revolve, BSP CSG booleans, patterns, feature tree, undo/redo |
-| 3D Viewport Renderer | `lib/cad_render` | Orbit camera, z-buffered software rasterizer, Phong/Gooch shading, wireframe, PNG export |
-| CAD File Codecs | `lib/cad_io` | Binary/ASCII STL, Wavefront OBJ, ASCII DXF, ISO 10303-21 STEP, SVG, `.bcad` JSON |
-| Command & Session Engine | `lib/cad_engine` | Unified JSON command registry, CADCraft-style command-line parser, session state |
-| Desktop App & Headless Server | `server/` (`hcad`), `ui/` (`hcad_ui`) | Headless OSchema binary RPC daemon + CLI (`hcad`) and native GPU PoraUI workbench (`hcad_ui`) |
+![Blood CAD Desktop Workbench in Light Mode showing the Mounting Bracket, Feature Tree, and 3D Modeling Palette](img/part_light.png)
 
 ## Quick Start
 
-Install Blood `0.0.28` and mirror the shared Hero libraries, then build and verify the workspace:
+From the repository root, build, install, and launch both the headless backend (`hcad`) and the native GPU desktop workbench (`hcad_ui`) with a single command:
 
 ```bash
 cd ~/hero/code/blood_cad
-make check
-make install
+make run
 ```
 
-Launch the headless RPC daemon with `hcad --server`, launch the interactive desktop workbench with `hcad_ui`, or inspect a sample mounting bracket directly from the command line:
+`make run` builds and installs `hcad` and `hcad_ui` into `~/hero/bin`, restarts the headless `hcad` service, and opens the native Blood CAD desktop window.
+
+Other common entry points:
 
 ```bash
+# Run library unit tests, OSchema RPC server tests, and hostless UI harness tests
+make test-libs
+make test-server
+make test-app
+
+# Build and install both binaries without launching the window
+make install
+
+# Launch the desktop window directly from target/hcad_ui
+make ui-run
+
+# Inspect or render a sample part from the headless CLI
 hcad new bracket.bcad --sample bracket
 hcad info bracket.bcad
-hcad render bracket.bcad bracket.png --mode edges --theme dark
+hcad render bracket.bcad bracket.png --mode edges --theme light
 ```
+
+## Two-Binary Architecture
+
+Blood CAD separates geometric computation, parametric history, software rendering, file codecs, and command execution into six standalone Blood libraries under `lib/`. Two binaries sit cleanly on top of them:
+
+| Component | Path | Responsibility |
+|---|---|---|
+| 3D Math & Mass Properties | `lib/cad_math` | Vectors, quaternions, 4x4 transforms, rays, indexed `TriMesh`, exact volume/area/centroid |
+| 2D Parametric Sketching | `lib/cad_sketch` | Points, lines, circles, arcs, polygons, 12 constraint types, iterative solver |
+| 3D Solid Modeling Kernel | `lib/cad_kernel` | Primitives, extrude, revolve, loft, BSP CSG booleans, patterns, 2D drafting entities, layers, undo/redo |
+| 3D & 2D Viewport Renderer | `lib/cad_render` | Orbit camera, z-buffered software rasterizer, Phong/Gooch/X-Ray/Wireframe shading, 2D drafting & Paper-Space layouts, PNG export |
+| CAD File Codecs | `lib/cad_io` | Binary/ASCII STL, Wavefront OBJ, ASCII DXF, STEP AP214, 3MF, SVG, Vector PDF, `.bcad` JSON |
+| Command & Session Engine | `lib/cad_engine` | Unified JSON command registry, AutoCAD-style command-line interpreter, session state |
+| Headless Server & CLI | `server/` (`hcad`) | Headless OSchema binary RPC daemon (`rpc_bin.sock`) and scriptable CLI with zero GUI/GPU dependencies |
+| Native GPU Desktop App | `ui/` (`hcad_ui`) | Native PoraUI workbench with desktop menus, shortcuts, Light/Dark themes, headless `--snap`, and `--debug` |
 
 ## Reading Guide
 
-- Read [Architecture](./02_architecture.md) for the package graph, two-binary split, and rendering pipeline.
-- Read [Sketching and Constraints](./03_sketching_and_constraints.md) to author constrained 2D profiles and inspect solver convergence.
-- Read [Solid Modeling](./04_solid_modeling.md) for primitives, extrusions, revolutions, CSG booleans, and feature-tree rebuilds.
-- Read [OSchema RPC Backend and Headless Server](./05_rpc_backend_and_headless_server.md) for the 4 RPC domains, 35 methods, and headless daemon lifecycle.
-- Read [CLI and Export Formats](./06_cli_and_export_formats.md) for subcommands, CAD scripts, and STL/OBJ/DXF/STEP/SVG codecs.
-- Read [Development and Testing](./07_development_and_testing.md) for unit tests, RPC layer tests, hostless UI harness checks, and headless PNG snapshots.
+- Read [Architecture, Desktop UI & Shortcuts](./02_architecture.md) for the package graph, desktop menu bar, keyboard shortcuts, theme persistence, and viewport pipeline.
+- Read [2D Drafting, Sketching, Layers & Layouts](./03_sketching_and_constraints.md) for 2D drafting tools, Layer Manager, OSNAP, Paper-Space layouts, and the 12-constraint parametric sketcher.
+- Read [3D Solid Modeling, Booleans & Viewport](./04_solid_modeling.md) for 3D primitives, solid features, CSG booleans, patterns, parametric variables, section cuts, display modes, and interactive orbit.
+- Read [OSchema RPC Backend and Headless Server](./05_rpc_backend_and_headless_server.md) for the 4 RPC domains, 39 methods, and headless daemon lifecycle.
+- Read [CLI, Command Palette & Export Formats](./06_cli_and_export_formats.md) for the Export/Plot PDF modal, CLI subcommands, command bar syntax, and all supported file formats.
+- Read [Development and Testing](./07_development_and_testing.md) for `make` targets, unit/RPC/UI harness tests, and Light & Dark snapshot verification.

@@ -117,7 +117,7 @@ pub fn draw_open_menu(s: Model, mut v: ui.View<Msg>) {
     let items = menu_items(s, menu)
     let high: f32 = 12.0
     for it in items { high += if it.label.is_empty() { 9.0 } else { 26.0 } }
-    let anchor = ui.Rect { x: window_buttons() + MENU_W * menu.to_f32(), y: 9.0, w: MENU_W, h: 26.0 }
+    let anchor = ui.Rect { x: window_buttons() + 6.0 + MENU_W * menu.to_f32(), y: 9.0, w: MENU_W, h: 26.0 }
     let tall = std.f32.min(high, v.vp().h - 70.0)
     poraui.popover(mut v, "menu_open", t, poraui.Popover { anchor, width: 244.0, height: tall, padding: 6.0, offset: 4.0 }, .CloseMenu) { mut v =>
         v.scroll("items", ui.Box { w: .Fill, h: .Fixed(tall - 12.0) }) { mut v =>
@@ -153,4 +153,6 @@ pub fn declare_keys(s: Model, mut v: ui.View<Msg>) {
     hot_cmd(mut v, '=', .Zoom { factor: 0.85 })
     hot_cmd(mut v, '+', .Zoom { factor: 0.85 }, true)
     hot_cmd(mut v, '-', .Zoom { factor: 1.18 })
+    v.key(.F { n: 3 }, ui.Mods {}, .OpenModal { which: .OsnapSettings })
+    v.key(.F { n: 8 }, ui.Mods {}, .ToggleOrthoDraft)
 }
