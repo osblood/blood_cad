@@ -12,7 +12,7 @@ make install
 hcad_ui
 ```
 
-Blood CAD opens on the **Mounting Bracket** sample in crisp Light Mode (click the top-right **Dark** / **Light** button at any time to toggle themes; your choice persists automatically).
+Blood CAD opens on the **Mounting Bracket** sample (click the top-right **Dark** / **Light** button at any time to switch; the choice counts for all Blood windows).
 
 Practice viewport navigation immediately:
 
@@ -132,5 +132,5 @@ Once your 3D part or 2D drawing is ready:
 | `subtract 1 2` reports an error or leaves solids unchanged | Feature IDs start at `1` and increment on every addition. Check exact `#ID` numbers in the right **Tree** tab before referencing them in `subtract`, `union`, or `intersect`. |
 | Keyboard shortcuts do not trigger | Shortcuts are intentionally suppressed while a modal dialog, menu dropdown, or Command Palette is open. Press **`Escape`** to return focus to the workbench. |
 | `hcad: command not found` in terminal | Ensure `make install` has been run and `~/hero/bin` is on your `PATH` (`export PATH="$HOME/hero/bin:$PATH"`). |
-| Reset saved Light/Dark theme preference | Delete or edit `$PATH_VAR/studio_theme.txt` (default `~/hero/var/studio_theme.txt`), which stores `light` or `dark`. |
+| Set Light or Dark without the window | Change `THEME_DARK` in `~/.config/hero-blood/theme.env`. It is one setting for all Blood windows. |
 | Running on a headless Linux server without GPU | Use the headless **`hcad`** binary (`hcad --server`, `hcad run`, `hcad export`, `hcad render`) — it has zero windowing or GPU dependencies. |

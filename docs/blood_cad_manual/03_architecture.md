@@ -66,9 +66,9 @@ Shortcuts are declared in `ui/menus.blood` and automatically suppressed while a 
 
 ## Light & Dark Theme Persistence
 
-Blood CAD defaults to a crisp Light engineering theme and lets you switch between Light and Dark appearance at any time via the top-right `Dark` / `Light` button or `View -> Light/Dark Appearance`.
+You can switch between Light and Dark at any time with the top-right `Dark` / `Light` button or `View -> Light/Dark Appearance`.
 
-The chosen appearance is saved atomically to `$PATH_VAR/studio_theme.txt` (defaulting to `~/hero/var/studio_theme.txt` when `PATH_VAR` is unset) containing either `light` or `dark`. On startup, `hcad_ui` reads this preference so your appearance persists across sessions and shares the same setting with other Hero Studio apps.
+The choice is one setting for all Blood windows, kept in `~/.config/hero-blood/theme.env` (`THEME_DARK=true` or `false`). Switch it in any Blood window and the open ones follow within a second; without the file they are dark. `hcad_ui --light` or `--dark` is for that window only.
 
 <!-- mdbooklet:image width="100%" align="center" caption="Figure 4: Blood CAD Dark Appearance showing the Mounting Bracket in Dark Mode" -->
 ![Blood CAD Dark Appearance showing the Mounting Bracket in Dark Mode](img/part_dark.png)

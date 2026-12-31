@@ -224,22 +224,6 @@ priv fn capture_headless(args: Vec<str>) -> u8 needs { ui.WindowHost, std.sys.Fs
     0
 }
 
-priv fn theme_pref_file() -> str needs { std.sys.Env } {
-    let root = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
-    "$root/studio_theme.txt"
-}
-
-priv fn load_dark_pref() -> bool needs { std.sys.Env, std.sys.Fs } {
-    let .Some(raw) = (try std.sys.Fs.read(theme_pref_file())).ok() else { return false }
-    let .Some(text) = (try std.text.from_utf8(raw)).ok() else { return false }
-    std.text.ascii_lower_str(text.trim()) == "dark"
-}
-
-priv fn save_dark_pref(path: str, dark: bool) needs { std.sys.Fs } {
-    let bytes = std.bytes.of_str(if dark { "dark\n" } else { "light\n" })
-    let _ = (try std.sys.Fs.write_atomic(path, bytes.view_of())).ok()
-}
-
 /// Entry point for the desktop CAD window supporting headless `--snap`, `--debug`, and standard Hero flags.
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks } {
@@ -266,8 +250,9 @@ pub fn main() -> u8 {
         } }
         defer { std.sys.Signals.close(move watch) ?? () }
 
-        let theme_at = theme_pref_file()
-        let start_dark = load_dark_pref()
+        // One choice for all windows of this person.
+        let shade = command_line.Shade.of(std.os.args())
+        let start_dark = shade.dark
         let model = Model.new(start_dark)
         let last_dark = model.dark
         let pending_upload = false
@@ -283,9 +268,9 @@ pub fn main() -> u8 {
             { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); cmds } },
             { mut s, move news =>
                 let changed = process_orders(mut s)
+                if shade.turn(s.dark) is .Some(_) { let more = ui.Cmds.new<Msg>(); ui.App.on(mut s, Msg.ToggleTheme, mut more); changed = true }
                 let want_theme: Option<ui.tokens.Theme> = if s.dark != last_dark {
                     last_dark = s.dark
-                    save_dark_pref(theme_at, s.dark)
                     .Some(if s.dark { .Dark } else { .Light })
                 } else { .None }
                 let (target_w, target_h) = compute_vp_size(news.w.to_u32(), news.h.to_u32())
