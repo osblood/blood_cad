@@ -284,11 +284,17 @@ pub fn main() -> u8 {
                     pending_upload = false
                     return ui_debug.Turn { changed: true, wish: ui_debug.Wish { release, theme: want_theme } }
                 }
-                // Skip CPU rasterization while actively orbiting in 3D (GPU `draw_live_gpu_3d` renders directly at 60+ FPS).
-                if s.viewport_dirty && !pending_upload && !(s.orbiting && s.is_3d_view()) {
+                if s.viewport_dirty && !pending_upload {
                     s.viewport_dirty = false
                     s.ensure_cached_edges()
-                    let fb = s.render_rgba(s.vp_w, s.vp_h)
+                    // Fast interactive LOD during mouse drag (capped ~360px wide -> ~5x fewer pixels, backface-culled),
+                    // snapping to full native resolution on mouse release.
+                    let (rw, rh): (u32, u32) = if s.orbiting {
+                        let w2 = std.num.clamp(s.vp_w / 2, 160u32, 360u32)
+                        let h2 = std.num.max((w2.to_u64() * s.vp_h.to_u64() / std.num.max(s.vp_w.to_u64(), 1u64)).to_u32(), 120u32)
+                        (w2, h2)
+                    } else { (s.vp_w, s.vp_h) }
+                    let fb = s.render_rgba(rw, rh)
                     pending_upload = true
                     changed = true
                     return ui_debug.Turn {

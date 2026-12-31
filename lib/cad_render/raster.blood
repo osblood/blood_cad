@@ -476,10 +476,11 @@ priv fn draw_viewcube_hud(mut pixels: Vec<u8>, w: u32, h: u32, cam: Camera, them
     draw_label_2d(mut pixels, w, h, "WCS", wx + 8, wy + 3, txt_r, txt_g, txt_b)
 }
 
-/// Optional viewport rendering flags (e.g., horizontal Z section cut plane).
+/// Optional viewport rendering flags (e.g., horizontal Z section cut plane, fast interactive orbit).
 @derive(Copy)
 pub struct RenderOptions {
     pub section_z: Option<f64> = .None
+    pub fast_orbit: bool = false
 }
 
 /// Render a CAD document rebuild result (plus optional active 2D sketch overlay) into an RGBA8 `FrameBuffer`.
@@ -546,9 +547,9 @@ pub fn render_viewport_cached(
     let vp = cam.view_proj(wf / hf)
     let eye = cam.eye()
 
-    // Dual-density engineering ground grid on Z = 0 plane (minor 5mm, major 20mm)
-    let grid_step: f64 = 5.0
-    let grid_half: i64 = 16
+    // Dual-density engineering ground grid on Z = 0 plane (major 20mm only during fast orbit)
+    let grid_step: f64 = if opts.fast_orbit { 20.0 } else { 5.0 }
+    let grid_half: i64 = if opts.fast_orbit { 4 } else { 16 }
     let lim = grid_half.to_f64() * grid_step
     let (min_r, min_g, min_b) = if theme == .Dark { (36u8, 42u8, 52u8) } else { (226u8, 232u8, 240u8) }
     let (maj_r, maj_g, maj_b) = if theme == .Dark { (48u8, 57u8, 70u8) } else { (202u8, 212u8, 224u8) }
@@ -595,6 +596,7 @@ pub fn render_viewport_cached(
             }
             let center = tri.a.add(tri.b).add(tri.c).scale(1.0 / 3.0)
             let view_dir = eye.sub(center).norm()
+            if mode != .Wireframe && mode != .XRay && tri.normal.dot(view_dir) < -0.05 { continue }
             let .Some(s0) = project_point(vp, tri.a, wf, hf) else { continue }
             let .Some(s1) = project_point(vp, tri.b, wf, hf) else { continue }
             let .Some(s2) = project_point(vp, tri.c, wf, hf) else { continue }
@@ -682,8 +684,10 @@ pub fn render_viewport_cached(
     draw_label_2d(mut pixels, w, h, "Y", std.f64.round(ey.x).to_i64() + 3, std.f64.round(ey.y).to_i64() - 3, 98u8, 222u8, 146u8)
     draw_label_2d(mut pixels, w, h, "Z", std.f64.round(ez.x).to_i64() + 3, std.f64.round(ez.y).to_i64() - 3, 108u8, 190u8, 252u8)
 
-    // Top-right CADCraft ViewCube & Compass Rose
-    draw_viewcube_hud(mut pixels, w, h, cam, theme)
+    // Top-right CADCraft ViewCube & Compass Rose (skipped during fast drag orbit to avoid per-pixel hypot)
+    if !opts.fast_orbit {
+        draw_viewcube_hud(mut pixels, w, h, cam, theme)
+    }
 
     FrameBuffer { width: w, height: h, pixels }
 }
