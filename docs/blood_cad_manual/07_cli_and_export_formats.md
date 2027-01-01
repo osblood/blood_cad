@@ -58,6 +58,15 @@ measure
 | Vector PDF Plot | `.pdf` | Write | Standalone PDF 1.4 A3 landscape engineering drawing with border, dashed margin, and title block |
 | Preview PNG | `.png` | Write | Software z-buffered RGBA8 viewport encoded via Blood's first-party `image` package |
 
+## Inspect and Draw a Sample Part
+
+```bash
+hcad --help
+hcad new bracket.bcad --sample bracket
+hcad info bracket.bcad
+hcad render bracket.bcad bracket.png --mode edges --theme light
+```
+
 ## Example Headless Pipeline
 
 ```bash

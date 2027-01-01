@@ -77,13 +77,15 @@ feature.shell {"target_id":1,"thickness":2.0}
 
 ## Feature Tree & Parametric Variables
 
+`param.set` keeps a number with a name in the file. **It has no effect yet:** no size of a step follows it. There is also no command that changes the sizes of a step that is there: delete or undo it, and add it again.
+
 | Command ID | Alias(es) | Summary | JSON Parameters (Defaults) |
 |---|---|---|---|
 | `feature.suppress` | `suppress` | Toggle suppression on a feature by ID | `{"id":1}` |
 | `feature.delete` | `delete`, `del` | Delete a feature from the tree by ID | `{"id":1}` |
 | `feature.reorder` | *(JSON only)* | Move a feature up or down in the feature tree | `{"id":1,"up":true}` |
-| `param.set` | `param` | Define or update a named parametric variable | `{"name":"thickness","value":6,"unit":"mm"}` |
-| `param.list` | *(JSON only)* | List all named parametric variables as JSON | `{}` |
+| `param.set` | `param` | Define or update a named number (a note only, no size follows it yet) | `{"name":"thickness","value":6,"unit":"mm"}` |
+| `param.list` | *(JSON only)* | List all named numbers as JSON | `{}` |
 
 ```text
 param plate_w 80 mm

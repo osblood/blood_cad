@@ -61,7 +61,7 @@ Before exporting for manufacturing or 3D printing, verify geometry integrity and
 1. **Cycle Display Modes**: Use the document strip buttons to switch between **Shaded**, **Edges**, **Wire**, **Gooch** (cool-to-warm technical shading), and **X-Ray** (translucent depth view).
 2. **Inspect Mass Properties**: Open the **Props** tab in the right inspector. The **Mass & Drawing Info** card reports exact **Volume** (`mm³`), **Surface Area** (`mm²`), **Bounding Size** (`X × Y × Z mm`), and **3D Mesh** triangle/vertex counts.
 3. **Slice with the Section Cut Plane**: Click **Section** in the top document strip (or toggle **Section Cut Plane (Z)** inside the **Props** tab) and drag the **Plane Z (mm)** slider to inspect internal bores and wall thickness in real time.
-4. **Adjust Dimensions & Reorder**: Select any feature in the **Tree** tab, then use **`-5 mm`** / **`+5 mm`**, **Up** / **Down**, or a material color swatch in **Props**. Press **`⌘Z`** / **`⇧⌘Z`** to undo or redo any change.
+4. **Adjust Dimensions & Reorder**: Select any feature in the **Tree** tab, then use **`-5 mm`** / **`+5 mm`**, **Up** / **Down**, or a material color swatch in **Props**. The two buttons are the only way to change the size of a step that is there: you cannot type a number yet. Press **`⌘Z`** / **`⇧⌘Z`** to undo or redo any change.
 
 <!-- mdbooklet:image width="100%" align="center" caption="Figure 3: Wireframe Edge Inspection with Props Inspector showing Section Cut Plane (Z) Slider and Exact Mass Properties" -->
 ![Wireframe edge inspection with Props inspector showing Section Cut Plane Z slider and exact Mass Properties](img/wireframe_light.png)

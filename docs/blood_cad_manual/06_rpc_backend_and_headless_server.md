@@ -11,7 +11,7 @@ The service contract lives in `services/blood_cad/` and is embedded directly int
 | `services/blood_cad/service.otoml` | `hero.service/1` manifest (`hcad --server`) |
 | `services/blood_cad/oschema` | Symlink to `oschemas/` for `hero_router` discovery |
 | `services/blood_cad/oschemas/document/` | Document lifecycle, persistence, undo/redo, and mass measurement (8 RPCs) |
-| `services/blood_cad/oschemas/model/` | 3D primitives, 2D sketching, solid features, booleans, patterns, params, and command engine (26 RPCs) |
+| `services/blood_cad/oschemas/model/` | 3D primitives, 2D sketching, solid features, booleans, patterns, params, and command engine (27 RPCs) |
 | `services/blood_cad/oschemas/export/` | CAD file export, inline text export, and headless PNG rendering (3 RPCs) |
 | `services/blood_cad/oschemas/system/` | Public liveness ping and daemon health metrics (2 RPCs) |
 

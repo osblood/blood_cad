@@ -2,7 +2,7 @@
 
 `lib/cad_kernel` evaluates an ordered parametric feature tree (`CadDocument.features`) into watertight 3D triangle meshes (`PartBody`) and exact mass properties (`MassProps`). Switch the left palette to **Modeling** to create and combine 3D solids interactively.
 
-<!-- mdbooklet:image width="100%" align="center" caption="Figure 7: Parametric Pipe Flange showing 6x Circular Bolt Pattern and Parametric Variables" -->
+<!-- mdbooklet:image width="100%" align="center" caption="Figure 7: Pipe Flange with a Circular Bolt Pattern of 6. The named numbers at the right are notes: the part does not follow them" -->
 ![Parametric Pipe Flange showing 6x Circular Bolt Pattern and Parametric Variables](img/flange_light.png)
 
 ## 3D Primitives & Solid Features
@@ -36,10 +36,24 @@ When a boolean or modifying feature consumes an upstream feature ID, the upstrea
 ## Parametric Variables & Feature Inspector
 
 - **Tree Tab**: Filter features by name or kind, select a feature, toggle suppression (eye icon), or delete it.
-- **Props Tab**: Rename the selected feature, adjust its primary dimension by `-5 mm` / `+5 mm`, reorder it `Up`/`Down` in the feature tree, assign a material color swatch, and inspect exact **Mass & Drawing Info** (Volume via divergence theorem, Surface Area, Bounding Size, and Triangle/Vertex counts).
-- **Params Tab**: View and add named parametric variables (`flange_radius`, `bore_radius`, `teeth`, `pitch_diameter`, etc.) and inspect the live Undo/Redo session history stack.
+- **Props Tab**: Rename the selected feature, adjust its primary dimension with `-5 mm` / `+5 mm` (see below), reorder it `Up`/`Down` in the feature tree, assign a material color swatch, and inspect exact **Mass & Drawing Info** (Volume via divergence theorem, Surface Area, Bounding Size, and Triangle/Vertex counts).
+- **Params Tab**: View and add named numbers (`flange_radius`, `bore_radius`, `teeth`, `pitch_diameter`, etc.) and inspect the live Undo/Redo session history stack. **The named numbers have no effect yet:** they are kept in the file, and no size follows them.
 
-<!-- mdbooklet:image width="100%" align="center" caption="Figure 8: Parametric 12-Tooth Spur Gear showing Parametric Variables and Session History" -->
+### Changing the size of a step
+
+The buttons `-5 mm` and `+5 mm` change one size of a step, and the part is made again with all later steps:
+
+| Step | What changes |
+|---|---|
+| `Box`, `ChamferBox` | the width |
+| `Extrude` | the depth |
+| `Cylinder`, `Sphere`, `Cone`, `Torus` | the radius, by 2.5 mm. For a cone it is the lower one, for a torus the large one |
+| `Hole` | the diameter, by 2.5 mm |
+| all others, such as `Revolve`, `Loft`, a boolean, a pattern or `Shell` | nothing |
+
+You cannot type a number yet, and no command changes a step that is there. For an exact size, undo back to that step and make it again. Or write the part as a script, change the number there, and run it with `hcad run`.
+
+<!-- mdbooklet:image width="100%" align="center" caption="Figure 8: 12-Tooth Spur Gear with its named numbers, which the part does not follow, and the Session History" -->
 ![Parametric 12-Tooth Spur Gear showing Parametric Variables and Session History](img/gear_light.png)
 
 ## Display Modes, View Presets, Section Cut & Orbit

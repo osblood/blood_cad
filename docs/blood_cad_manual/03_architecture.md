@@ -22,6 +22,27 @@ Each library depends only on lower layers, keeping the mathematical and solid-mo
   - lib/cad_math (Vec2/Vec3/Quat/Mat4, Aabb3, Plane, Ray, TriMesh, MassProps)
 ```
 
+| Component (`Path`) | Responsibility |
+|---|---|
+| **3D Math & Mass** (`lib/cad_math`) | Vectors, quaternions, 4×4 transforms, rays, indexed `TriMesh`, exact volume/area/centroid |
+| **2D Parametric Sketching** (`lib/cad_sketch`) | Points, lines, circles, arcs, polygons, 12 constraint types, iterative solver |
+| **3D Solid Kernel** (`lib/cad_kernel`) | Primitives, extrude, revolve, loft, BSP CSG booleans, patterns, 2D drafting entities, layers, undo/redo |
+| **3D & 2D Renderer** (`lib/cad_render`) | Orbit camera, z-buffered software rasterizer, Phong/Gooch/X-Ray/Wireframe shading, 2D & Paper-Space, PNG |
+| **CAD File Codecs** (`lib/cad_io`) | Binary/ASCII STL, Wavefront OBJ, ASCII DXF, STEP AP214, 3MF, SVG, Vector PDF, `.bcad` JSON |
+| **Command & Session Engine** (`lib/cad_engine`) | Unified 57-command JSON registry, AutoCAD-style command-line interpreter, session state |
+| **Headless Server & CLI** (`server/` → `hcad`) | Headless OSchema binary RPC daemon (`rpc_bin.sock`) and scriptable CLI with zero GUI/GPU dependencies |
+| **Native GPU Desktop App** (`ui/` → `hcad_ui`) | Native PoraUI workbench with desktop menus, shortcuts, Light/Dark themes, headless `--snap`, and `--debug` |
+
+```chart
+type  = "bar"
+title = "Blood CAD Built-In Capabilities by Subsystem"
+x     = ["2D Draw & Annotate", "2D Modify Ops", "Sketch Constraints", "3D Features", "CSG & Patterns", "Export & Plot Formats"]
+
+[[series]]
+name = "Operations / Formats"
+data = [21, 12, 12, 12, 5, 10]
+```
+
 Shared Hero packages (`rpcbin`, `command_line`, `ui_debug_api`, `ui_debug`, `poraui_core`, `poraui_theme`, `poraui`, `poraui_scene`, `poraui_capture`) are mirrored into `lib/` at build time by `lib.mk`. Libraries owned by `blood_cad` are listed in `lib.own` and tracked directly in Git.
 
 ## Desktop UI Layout & Menus
@@ -32,7 +53,7 @@ The native PoraUI workbench (`ui/window.blood`, `ui/menus.blood`) is structured 
 2. **Document & Display Strip**: Sample/document tabs (`Bracket`, `Apartment`, `Flange`, `L-Sketch`, `Gear`, `Empty`), all five 3D display mode toggles (`Shaded`, `Edges`, `Wire`, `Gooch`, `X-Ray`), the `Section` plane toggle, and the active units badge.
 3. **Left Tool Palette**: Switchable between **Drafting** (`Draw (2D)`, `Hatch, Dim & Table`, `Modify (2D)`) and **Modeling** (`3D Primitives`, `Solid Features`, `Boolean & Pattern`).
 4. **Center Viewport & Command Bar**: Full-resolution GPU-uploaded z-buffered 3D/2D/Paper-Space viewport with HUD status chips, clickable AutoCAD `[Keyword]` chips, and the interactive command line.
-5. **Right Inspector**: Four tabs — `Tree` (filterable 2D entities, blocks, sketches, and 3D features), `Layers` (CAD Layer Manager), `Props` (live selection properties, color picker, section Z slider, and mass properties), and `Params` (parametric variables and session undo/redo history).
+5. **Right Inspector**: Four tabs — `Tree` (filterable 2D entities, blocks, sketches, and 3D features), `Layers` (CAD Layer Manager), `Props` (live selection properties, color picker, section Z slider, and mass properties), and `Params` (named numbers, which have no effect yet, and session undo/redo history).
 6. **Bottom Precision Status Bar**: Model/Paper-Space layout tabs (`Model`, `A1 Plan`, `Part Sheet`), live status readout, space badge (`MODEL`/`PAPER`), and drafting precision toggles (`GRID`, `SNAP`, `ORTHO`, `POLAR`, `OSNAP`).
 
 ### Desktop Menu Reference
