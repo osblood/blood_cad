@@ -1,6 +1,6 @@
 # Introduction
 
-Blood CAD (`hcad` / `hcad_ui`) is a native Blood GPU 2D drafting and 3D parametric CAD workbench and headless binary RPC service written in **Blood** (`0.0.28`), inspired by AutoCAD, Fusion 360, FreeCAD, and SolidWorks and built on **PoraUI (BloodHeroUI)**. It combines an architectural 2D drafting environment (layers, hatches, blocks, dimensions, OSNAP, and Paper-Space PDF plotting) with a parametric 3D solid modeling kernel (sketches, extrusions, revolutions, lofts, CSG booleans, patterns, and section cuts).
+Blood CAD (`hcad` / `hcad_ui`) is a native Blood GPU 2D drafting and 3D parametric CAD workbench and headless binary RPC service written in **Blood** (`0.0.29`), inspired by AutoCAD, Fusion 360, FreeCAD, and SolidWorks and built on **PoraUI (BloodHeroUI)**. It combines an architectural 2D drafting environment (layers, hatches, blocks, dimensions, OSNAP, and Paper-Space PDF plotting) with a parametric 3D solid modeling kernel (sketches, extrusions, revolutions, lofts, CSG booleans, patterns, and section cuts).
 
 <!-- mdbooklet:image width="100%" align="center" caption="Figure 1: Blood CAD Desktop Workbench in Light Mode showing the Mounting Bracket, Feature Tree, and 3D Modeling Palette" -->
 ![Blood CAD Desktop Workbench in Light Mode showing the Mounting Bracket, Feature Tree, and 3D Modeling Palette](img/part_light.png)

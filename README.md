@@ -1,6 +1,6 @@
 # Blood CAD (`hcad`)
 
-Native parametric 2D/3D Computer-Aided Design (CAD) application and headless CLI written in **Blood** (`0.0.28`), inspired by [CADCraft](https://github.com/storytold/cadcraft) and built on **PoraUI (BloodHeroUI)**.
+Native parametric 2D/3D Computer-Aided Design (CAD) application and headless CLI written in **Blood** (`0.0.29`), inspired by [CADCraft](https://github.com/storytold/cadcraft) and built on **PoraUI (BloodHeroUI)**.
 
 ## Features
 
