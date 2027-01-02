@@ -17,12 +17,15 @@ pub struct OpenDoc {
 pub struct WorkspaceState {
     pub docs: Vec<OpenDoc> = []
     pub next_doc: u64 = 1
+    /// The start of each new number. See `fresh_ids`.
+    pub ids: str = "doc_"
     pub started_secs: u64 = 0
     pub calls: u64 = 0
 }
 
-pub fn WorkspaceState.new(started_secs: u64) -> WorkspaceState {
-    WorkspaceState { started_secs }
+/// `open`: what is open from the start. `ids`: see `fresh_ids`.
+pub fn WorkspaceState.new(started_secs: u64 = 0, open: Vec<OpenDoc> = [], ids: str = "doc_") -> WorkspaceState {
+    WorkspaceState { started_secs, docs: open.clone(), ids: ids.clone() }
 }
 
 pub fn WorkspaceState.find_index(st: WorkspaceState, doc_id: str) -> Option<u64> {
@@ -65,7 +68,7 @@ pub shareable service Workspace {
 pub layer Workspace.In(state: std.sync.Mutex<WorkspaceState>): Workspace {
     fn create_doc(name: str, sample: str) -> OpenDoc {
         std.sync.Mutex.with(state) { mut st =>
-            let id = "doc_${st.next_doc}"
+            let id = "${st.ids}${st.next_doc}"
             st.next_doc += 1
             let doc = match std.text.ascii_lower_str(sample.trim()) {
                 "bracket" => cad_kernel.sample_bracket()
@@ -85,7 +88,7 @@ pub layer Workspace.In(state: std.sync.Mutex<WorkspaceState>): Workspace {
 
     fn open_doc(path: str, move doc: cad_kernel.CadDocument) -> OpenDoc {
         std.sync.Mutex.with(state) { mut st =>
-            let id = "doc_${st.next_doc}"
+            let id = "${st.ids}${st.next_doc}"
             st.next_doc += 1
             let session = cad_engine.CadSession.from_doc(move doc)
             let entry = OpenDoc { id: id.clone(), path: path.clone(), version: 1, session }

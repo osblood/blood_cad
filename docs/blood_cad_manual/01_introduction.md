@@ -53,6 +53,7 @@ Larger design apps do other things better: true round shapes, exact STEP files, 
 ## How far it is
 
 - **It works:** the shapes, cutting, repeating, sketches, 2D plans, undo up to 64 steps, and the files in [Formats](07_cli_and_export_formats.md). In automatic tests the volume of each basic shape is compared with the formula from the school book. A box is exact, and round shapes are at most 1 to 3 percent off: see [Testing](08_development_and_testing.md).
+- **Open work of the service stays open over a stop:** it is written some seconds after each change. Only what you could undo is gone then.
 - **Round is not quite round.** A tube is made of flat faces. The volume and the sizes are those of that shape. For a 3D printer that is mostly fine, for a bearing it is not.
 - **A STEP file** holds those flat faces too, and not true curves.
 - **Changing a size is still simple.** In the window you make the main size of a step larger or smaller with two buttons. You cannot type a number there, and there is no command that changes a step that is there already.

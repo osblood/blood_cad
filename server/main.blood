@@ -37,7 +37,7 @@ pub bundle AllDomains = {
 }
 
 /// Binary RPC dispatch handler for all `blood_cad` domains.
-priv layer RpcHandler: rpcbin.Handler needs { Workspace, std.sys.Clock, std.sys.Fs } {
+priv layer RpcHandler(state: std.sync.Mutex<WorkspaceState>, folder: str, written: std.sync.Mutex<Written>, writing: std.sync.Mutex<Writing>): rpcbin.Handler needs { Workspace, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     fn run(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> fails { rpcbin.Fault, rpcbin.Malformed } {
         Workspace.record_call()
         provide { rpcbin.Caller.Is(who) } {
@@ -49,17 +49,25 @@ priv layer RpcHandler: rpcbin.Handler needs { Workspace, std.sys.Clock, std.sys.
             provide { AllDomains } { rpc_follow(index, who, query)? }
         }
     }
+
+    fn rest() -> rpcbin.Resting { resting_of(writing) }
+    fn closing() { keep_last(folder, state, written, writing) }
 }
 
 /// Listen on `server.path` (`rpc_bin.sock`) until SIGTERM/SIGINT, then remove the socket cleanly.
-priv fn listen_with(server: rpcbin.Server, state: std.sync.Mutex<WorkspaceState>, watch: std.sys.SignalWatcher) -> u8
+priv fn listen_with(server: rpcbin.Server, state: std.sync.Mutex<WorkspaceState>, folder: str, written: std.sync.Mutex<Written>, writing: std.sync.Mutex<Writing>, watch: std.sys.SignalWatcher) -> u8
     needs { std.os.Libc, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
 {
     let bus = rpcbin.Bus.new()
     defer rpcbin.Bus.close(move bus)
     provide { Workspace.In(state) } {
-        provide { RpcHandler } {
-            rpcbin.serve_until_told(server, bus, watch)
+        scope {
+            let keeper = fork { keep_loop(folder, state, written, writing) }
+            let code = provide { RpcHandler(state, folder, written, writing) } {
+                rpcbin.serve_until_told(server, bus, watch)
+            }
+            std.tasks.Task.cancel(move keeper)
+            code
         }
     }
 }
@@ -83,9 +91,16 @@ priv fn serve_as(service_name: str, about_info: command_line.About) -> u8
         methods: rpc_methods(service_name)
         carried: about_info.carried.clone()
     }
-    let state = std.sync.Mutex.new(WorkspaceState.new(now_secs()))
+    let folder = open_folder(service_name)
+    let (open, in_folder, wrong) = open_again(folder)
+    for w in wrong { std.sys.Stdio.eprintln("$service_name: cannot open again: $w") }
+    let written = std.sync.Mutex.new(in_folder)
+    defer { let _ = std.sync.Mutex.into_inner(move written) }
+    let writing = std.sync.Mutex.new(Writing {})
+    defer { let _ = std.sync.Mutex.into_inner(move writing) }
+    let state = std.sync.Mutex.new(WorkspaceState.new(now_secs(), open, fresh_ids("doc")))
     defer { let _ = std.sync.Mutex.into_inner(move state) }
-    listen_with(server, state, watch)
+    listen_with(server, state, folder, written, writing, watch)
 }
 
 /// Main entry point for headless `hcad`: standard Hero service commands, `--server`, and CLI subcommands.
