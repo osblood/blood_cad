@@ -1,0 +1,15 @@
+# What is in this repo. hlab has the rules: `hlab make` lists what it can do here.
+# blood_cad: headless binary RPC daemon + CLI (`hcad`, server/) and native GPU PoraUI window (`hcad_ui`, ui/).
+
+[[program]]
+name = "hcad"
+dir = "server"
+
+[[program]]
+name = "hcad_ui"
+dir = "ui"
+kind = "window"
+
+[[pictures]]
+program = "hcad_ui"
+scenes = ["empty", "part", "apartment", "layout", "sketch", "wireframe", "flange", "gear", "export_modal", "new_modal"]

@@ -1,6 +1,6 @@
 # Development and Testing
 
-Blood CAD validates its geometry kernel, file codecs, command engine, OSchema RPC daemon, and native desktop UI through four complementary verification layers driven from `Makefile` and `repo.mk`.
+Blood CAD validates its geometry kernel, file codecs, command engine, OSchema RPC daemon, and native desktop UI through four complementary verification layers driven from `hlab.toml` and the standard `Makefile`.
 
 ## Standard Make Targets
 

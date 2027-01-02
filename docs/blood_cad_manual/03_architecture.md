@@ -43,7 +43,7 @@ name = "Operations / Formats"
 data = [21, 12, 12, 12, 5, 10]
 ```
 
-Shared Hero packages (`rpcbin`, `command_line`, `ui_debug_api`, `ui_debug`, `poraui_core`, `poraui_theme`, `poraui`, `poraui_scene`, `poraui_capture`) are mirrored into `lib/` at build time by `lib.mk`. Libraries owned by `blood_cad` are listed in `lib.own` and tracked directly in Git.
+Shared Hero packages (`rpcbin`, `command_line`, `ui_debug_api`, `ui_debug`, `poraui_core`, `poraui_theme`, `poraui`, `poraui_scene`, `poraui_capture`) are mirrored into `lib/` at build time by hlab. Libraries owned by `blood_cad` are listed in `lib.own` and tracked directly in Git.
 
 ## Desktop UI Layout & Menus
 
